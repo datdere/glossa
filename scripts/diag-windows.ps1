@@ -68,35 +68,17 @@ function Orphans() {
   $o = $all | Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -match 'app.glossa.editor' }
   "webview2 processes using Glossa's profile: " + @($o).Count + " (parents: " + (($o | ForEach-Object { $_.ParentProcessId }) -join ',') + ")"
 }
-$exe = (Resolve-Path 'bin\Glossa_0.6.0_portable.exe').Path
+$exe = (Resolve-Path 'bin\Glossa_0.7.0_portable.exe').Path
 $cfg = Join-Path $env:APPDATA 'app.glossa.editor'
 New-Item -ItemType Directory -Force $cfg | Out-Null
-
-# A: last session points at a file on an unreachable network share
-'{"files":["\\\\10.255.255.1\\share\\memo.md","C:\\Windows\\win.ini"],"active":"C:\\Windows\\win.ini"}' | Set-Content -Encoding utf8 (Join-Path $cfg 'session.json')
+'{"files":["\\\\10.255.255.1\\share\\memo.md","C:\\Windows\\win.ini","C:\\Windows\\system.ini"],"active":"C:\\Windows\\win.ini"}' | Set-Content -Encoding utf8 (Join-Path $cfg 'session.json')
+# warm up WebView2 once so timings below are about Glossa, not the first WebView2 start
+$w = Start-Process -FilePath $exe -PassThru; Start-Sleep 12; Stop-Process -Id $w.Id -Force; Start-Sleep 3
+'{"files":["\\\\10.255.255.1\\share\\memo.md","C:\\Windows\\win.ini","C:\\Windows\\system.ini"],"active":"C:\\Windows\\win.ini"}' | Set-Content -Encoding utf8 (Join-Path $cfg 'session.json')
 $p = Start-Process -FilePath $exe -PassThru
-Start-Sleep -Seconds 6;  Inspect 'A-unreachable-share' $p 6
-Start-Sleep -Seconds 20; Inspect 'A-unreachable-share' $p 26
-Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 3
-$report += Orphans
-Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
-Remove-Item (Join-Path $cfg 'session.json') -ErrorAction SilentlyContinue
-
-# B: the app is killed but its WebView2 processes stay behind; then the user starts it again
-$p = Start-Process -FilePath $exe -PassThru
-Start-Sleep -Seconds 8
-Stop-Process -Id $p.Id -Force
-Start-Sleep -Seconds 2
-$report += ""; $report += "after killing only the app: " + (Orphans)
-$p2 = Start-Process -FilePath $exe -PassThru
-Start-Sleep -Seconds 12; Inspect 'B-after-orphans' $p2 12
-$report += Orphans
-
-# C: normal close via the window: does everything go away?
-$p2.CloseMainWindow() | Out-Null; Start-Sleep 4
-$report += ""; $report += "===== C normal close ====="
-$report += "app exited: " + $p2.HasExited
-$report += Orphans
+Start-Sleep -Seconds 4;  Inspect 'unreachable-0.7.0' $p 4
+Start-Sleep -Seconds 6;  Inspect 'unreachable-0.7.0' $p 10
+Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 2
 $cfg = Join-Path $env:APPDATA 'app.glossa.editor'
 $report += ""; $report += "config folder: $cfg"
 $report += (Get-ChildItem $cfg -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Out-String -Width 200)

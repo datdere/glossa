@@ -19,18 +19,13 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           New-Item -ItemType Directory -Force bin, diag | Out-Null
-          foreach ($v in '0.4.0', '0.5.0', '0.6.0') {
+          foreach ($v in '0.7.0') {
             gh release download "v$v" -R $env:GITHUB_REPOSITORY -p "Glossa_${v}_portable.exe" -D bin
           }
           Get-ChildItem bin | Format-Table Name, Length | Out-String | Set-Content diag/bins.txt
-      - name: User diagnostics script against a running app
-        shell: powershell
-        run: |
-          $p = Start-Process -FilePath (Resolve-Path 'bin\Glossa_0.6.0_portable.exe') -PassThru
-          Start-Sleep -Seconds 15
-          powershell -ExecutionPolicy Bypass -File scripts\glossa-diag.ps1
-          Copy-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) 'glossa-diag.txt') diag\user-diag.txt
-          Stop-Process -Id $p.Id -Force
+      - name: Launch and inspect
+        shell: pwsh
+        run: ./scripts/diag-windows.ps1
       - name: Publish findings
         if: always()
         shell: pwsh
