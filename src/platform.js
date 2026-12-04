@@ -21,10 +21,12 @@ const fake = () => (window.__fakeFS ||= {});
 
 export const baseName = p => p.split(/[\\/]/).pop();
 
+// Returns an array of chosen paths (possibly empty).
 export async function chooseOpen() {
-  if (!isDesktop) return window.__fakeNextOpen || null;
+  if (!isDesktop) { const f = window.__fakeNextOpen; return f ? [].concat(f) : []; }
   const { dialog } = await tauri();
-  return await dialog.open({ multiple: false, directory: false, filters: MD_FILTER });
+  const r = await dialog.open({ multiple: true, directory: false, filters: MD_FILTER });
+  return r ? [].concat(r) : [];
 }
 export async function chooseSave(defaultPath) {
   if (!isDesktop) return window.__fakeNextSave || defaultPath;
@@ -64,7 +66,7 @@ export async function onFileDrop(cb) {
   const { webview } = await tauri();
   await webview.onDragDropEvent(e => {
     const p = e.payload;
-    if (p.type === 'drop' && p.paths && p.paths.length) cb(p.paths[0]);
+    if (p.type === 'drop' && p.paths && p.paths.length) cb(p.paths);
     document.body.classList.toggle('dragging', p.type === 'enter' || p.type === 'over');
     if (p.type === 'drop' || p.type === 'leave') document.body.classList.remove('dragging');
   });
