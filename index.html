@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossa</title>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header id="bar">
+  <span class="brand">Glossa</span>
+  <button id="btnOpen" title="열기 (Ctrl+O)">열기</button>
+  <button id="btnSave" title="저장 (Ctrl+S)">저장</button>
+  <button id="btnSaveAs" title="다른 이름으로 저장 (Ctrl+Shift+S)">다른 이름으로</button>
+  <span id="fname" title="">새 문서.md</span><span id="dirtyDot" hidden>● 저장 안 됨</span>
+  <span class="sep"></span>
+  <button id="btnAdd" class="primary" title="선택한 부분에 코멘트 (Ctrl+Alt+M / Ctrl+Shift+M)">💬 코멘트</button>
+  <button id="btnPrev" title="이전 코멘트">◀</button><span id="count">0개</span><button id="btnNext" title="다음 코멘트">▶</button>
+  <span class="grow"></span>
+  <button id="btnSource" title="Markdown 원문 보기/편집">원문</button>
+  <button id="btnPrompt" title="Claude Code에 붙여넣을 지시문 복사">Claude 지시문 복사</button>
+  <button id="btnClean" title="코멘트를 모두 뺀 사본 저장">클린본 저장</button>
+  <label class="author">작성자 <input id="author"></label>
+</header>
+<div id="fmt">
+  <select id="blockType" title="문단 형식">
+    <option value="p">본문</option><option value="1">제목 1</option><option value="2">제목 2</option>
+    <option value="3">제목 3</option><option value="4">제목 4</option>
+  </select>
+  <button data-cmd="bold" title="굵게 (Ctrl+B)"><b>B</b></button>
+  <button data-cmd="italic" title="기울임 (Ctrl+I)"><i>I</i></button>
+  <button data-cmd="strike" title="취소선"><s>S</s></button>
+  <button data-cmd="code" title="인라인 코드">&lt;/&gt;</button>
+  <span class="sep"></span>
+  <button data-cmd="bulletList" title="글머리 목록">• 목록</button>
+  <button data-cmd="orderedList" title="번호 목록">1. 목록</button>
+  <button data-cmd="blockquote" title="인용">❝ 인용</button>
+  <button data-cmd="hr" title="구분선">―</button>
+  <span class="sep"></span>
+  <button data-cmd="undo" title="실행 취소 (Ctrl+Z)">↶</button>
+  <button data-cmd="redo" title="다시 실행 (Ctrl+Y)">↷</button>
+  <span class="grow"></span>
+  <button id="zoomOut" title="글자 작게">가-</button><button id="zoomIn" title="글자 크게">가+</button>
+</div>
+<div id="banner" hidden>⚠ 파일이 외부(Claude 등)에서 변경되었습니다. 저장하지 않은 편집 내용이 있습니다.
+  <button id="bnReload">다시 불러오기 (내 편집 버림)</button><button id="bnIgnore">무시하고 계속</button></div>
+<div id="scroller">
+  <div id="page">
+    <div id="paper">
+      <div id="editor"></div>
+      <textarea id="source" spellcheck="false" hidden></textarea>
+    </div>
+    <div id="margin"><button id="selAdd" hidden title="선택한 부분에 코멘트">💬</button></div>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="dropHint">여기에 놓아서 열기</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
