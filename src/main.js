@@ -239,13 +239,17 @@ function loadInto(tab, raw) {
   setDirty(tab, false);
 }
 // Opens a file in its own tab (or focuses the tab that already has it).
+// Gives up on a file that does not answer in time (dropped network drive, stopped WSL).
+const within = (promise, ms) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error('응답이 없습니다')), ms))]);
+const readFile = (path, ms = 8000) => within(Promise.all([sys.readText(path), sys.fileMtime(path)]), ms);
+
 // With background, the tab is added asleep (text only) and the current tab stays on screen.
-async function openPath(path, { quiet = false, background = false } = {}) {
+// `loaded` is [text, mtime] when the file has already been read.
+async function openPath(path, { quiet = false, background = false, loaded = null } = {}) {
   const open = tabs.find(t => t.filePath === path);
   if (open) { if (!background) switchTo(open); return open; }
   try {
-    const raw = await sys.readText(path);
-    const m = await sys.fileMtime(path);
+    const [raw, m] = loaded || await readFile(path);
     const tab = background ? newTab({ asleep: true }) : isBlank(cur) ? cur : newTab();
     tab.filePath = path; tab.fileName = sys.baseName(path); tab.lastMtime = m; tab.scrollTop = 0;
     loadInto(tab, raw);
@@ -260,8 +264,8 @@ async function openPath(path, { quiet = false, background = false } = {}) {
 }
 async function reloadTab(tab) {
   try {
-    const raw = await sys.readText(tab.filePath);
-    tab.lastMtime = await sys.fileMtime(tab.filePath);
+    const [raw, m] = await readFile(tab.filePath);
+    tab.lastMtime = m;
     tab.externalPending = false;
     const keep = tab === cur ? scroller.scrollTop : tab.scrollTop;
     loadInto(tab, raw);
@@ -308,23 +312,23 @@ async function saveClean() {
 }
 
 // watch every open file for changes made outside (e.g. by Claude Code)
-setInterval(async () => {
-  if (saving) return;
-  for (const tab of [...tabs]) {
-    if (!tab.filePath || tab.externalPending) continue;
-    let m;
-    try { m = await sys.fileMtime(tab.filePath); } catch { continue; }
-    if (m === tab.lastMtime || !tabs.includes(tab)) continue;
-    if (!tab.dirty) {
-      await reloadTab(tab);
-      toast(`'${tab.fileName}'이(가) 바뀌어 다시 불러왔습니다 · 메모 ${memoCount(tab)}개`);
-    } else {
-      tab.externalPending = true;
-      if (tab === cur) $('#banner').hidden = false;
-      renderTabs();
-    }
+// Each tab is checked on its own, so a file that does not answer holds up only itself.
+async function checkTab(tab) {
+  if (!tab.filePath || tab.externalPending || tab.checking) return;
+  tab.checking = true;
+  let m;
+  try { m = await sys.fileMtime(tab.filePath); } catch { return; } finally { tab.checking = false; }
+  if (saving || m === tab.lastMtime || !tabs.includes(tab) || tab.externalPending) return;
+  if (!tab.dirty) {
+    await reloadTab(tab);
+    toast(`'${tab.fileName}'이(가) 바뀌어 다시 불러왔습니다 · 메모 ${memoCount(tab)}개`);
+  } else {
+    tab.externalPending = true;
+    if (tab === cur) $('#banner').hidden = false;
+    renderTabs();
   }
-}, 1500);
+}
+setInterval(() => { if (!saving) tabs.forEach(checkTab); }, 1500);
 $('#bnReload').onclick = () => cur.filePath && reloadTab(cur);
 $('#bnIgnore').onclick = async () => {
   $('#banner').hidden = true;
@@ -937,10 +941,16 @@ switchTo(newTab());
   // restore last session: every file is read, but only the tab on screen gets an editor
   const start = cur;
   try {
-  for (const p of session.files || []) {
-    const t = await openPath(p, { quiet: true, background: true });
-    if (t && scroll[p]) t.scrollTop = scroll[p];
+  // read every file at once; one that does not answer within 5 s is left out
+  const files = session.files || [];
+  const read = await Promise.all(files.map(p => readFile(p, 5000).catch(() => null)));
+  const missed = [];
+  for (let i = 0; i < files.length; i++) {
+    if (!read[i]) { missed.push(sys.baseName(files[i])); continue; }
+    const t = await openPath(files[i], { quiet: true, background: true, loaded: read[i] });
+    if (t && scroll[files[i]]) t.scrollTop = scroll[files[i]];
   }
+  if (missed.length) toast(`열지 못한 파일 ${missed.length}개는 건너뛰었습니다: ${missed.slice(0, 3).join(', ')}${missed.length > 3 ? ' 외' : ''}`);
   if (first) await openPath(first);
   else {
     const t = tabs.find(x => x.filePath === session.active) || tabs[tabs.length - 1];

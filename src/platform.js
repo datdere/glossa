@@ -18,6 +18,7 @@ const MD_FILTER = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }];
 
 // browser fallback: window.__fakeFS = { path: {content, mtime} }
 const fake = () => (window.__fakeFS ||= {});
+const hangs = path => (window.__fakeHang || []).includes(path);
 
 export const baseName = p => p.split(/[\\/]/).pop();
 
@@ -34,7 +35,7 @@ export async function chooseSave(defaultPath) {
   return await dialog.save({ defaultPath, filters: MD_FILTER });
 }
 export async function readText(path) {
-  if (!isDesktop) { const f = fake()[path]; if (!f) throw new Error('not found'); return f.content; }
+  if (!isDesktop) { if (hangs(path)) return new Promise(() => {}); const f = fake()[path]; if (!f) throw new Error('not found'); return f.content; }
   return (await tauri()).core.invoke('read_text', { path });
 }
 export async function writeText(path, content) {
@@ -42,7 +43,7 @@ export async function writeText(path, content) {
   return (await tauri()).core.invoke('write_text', { path, content });
 }
 export async function fileMtime(path) {
-  if (!isDesktop) { const f = fake()[path]; if (!f) throw new Error('not found'); return f.mtime; }
+  if (!isDesktop) { if (hangs(path)) return new Promise(() => {}); const f = fake()[path]; if (!f) throw new Error('not found'); return f.mtime; }
   return (await tauri()).core.invoke('file_mtime', { path });
 }
 export async function initialFile() {

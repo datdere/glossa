@@ -158,19 +158,24 @@ const fsNow = await p.evaluate(() => {
   __fakeFS['/t/s3.md'] = { content: long.replace('# 긴 문서', '# 문서 3\n\n{==표시 3==}{>>@나: 메모 3<<}'), mtime: 1 };
   return __fakeFS;
 });
-const session = { files: ['/t/s1.md', '/t/s2.md', '/t/s3.md', '/t/s4.md', '/t/gone.md'], active: '/t/s3.md', scroll: { '/t/s3.md': 900 } };
+const session = { files: ['/t/s1.md', '//nas/offline/hang.md', '/t/s2.md', '/t/s3.md', '/t/s4.md', '/t/gone.md'], active: '/t/s3.md', scroll: { '/t/s3.md': 900 } };
 await p.addInitScript(([f, sess]) => {
   window.__fakeFS = f;
+  window.__fakeHang = ['//nas/offline/hang.md'];
   if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('glossa.session', JSON.stringify(sess)); }
 }, [fsNow, session]);
+const tReload = Date.now();
 await p.reload();
-await p.waitForFunction(() => window.__glossa && __glossa.tabs.length === 4 && __glossa.cur.fileName === 's3.md', null, { timeout: 5000 }).catch(() => {});
+await p.waitForFunction(() => window.__glossa && __glossa.tabs.length === 4 && __glossa.cur.fileName === 's3.md', null, { timeout: 9000 }).catch(() => {});
+const restoreMs = Date.now() - tReload;
+const skipToast = await p.$eval('#toast', e => e.classList.contains('show') ? e.textContent : '');
 await p.waitForTimeout(500);
 const rs = await p.evaluate(() => ({ names: __glossa.tabs.map(t => t.fileName), cur: __glossa.cur.fileName, live: __glossa.tabs.filter(t => t.editor).map(t => t.fileName), counts: [...document.querySelectorAll('.tab .tab-count')].map(c => c.textContent), top: document.querySelector('#scroller').scrollTop }));
 check('session restored in order, missing file skipped, blank start tab dropped', rs.names.join() === 's1.md,s2.md,s3.md,s4.md' && rs.cur === 's3.md', JSON.stringify(rs));
 check('restore builds only the active editor', rs.live.join() === 's3.md', JSON.stringify(rs.live));
 check('restored tabs show memo counts', rs.counts.join() === '1,1,1,1', JSON.stringify(rs.counts));
 check('scroll position restored', Math.abs(rs.top - 900) < 2, rs.top);
+check('a file that never answers is skipped after ~5 s', restoreMs < 7500 && skipToast.includes('hang.md'), restoreMs + 'ms ' + skipToast);
 
 // 13. the record follows changes: switch tab and scroll, then read it back
 await p.click('.tab:nth-of-type(1)');
