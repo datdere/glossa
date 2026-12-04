@@ -52,5 +52,10 @@ export function docToMarkdown(editor) {
 export function stripComments(md) {
   return md
     .replace(/\{==((?:(?!==\})[\s\S])*)==\}((?:[ \t]*\{>>(?:(?!<<\})[\s\S])*<<\})+)/g, '$1')
-    .replace(/[ \t]*\{>>(?:(?!<<\})[\s\S])*<<\}/g, '');
+    // a lone pin: keep one of the spaces around it, so "words {>>…<<}words" stays two words
+    .replace(/([ \t]*)(?:\{>>(?:(?!<<\})[\s\S])*<<\})+([ \t]*)/g, (m, a, b, at, str) => {
+      const next = str[at + m.length];
+      const between = at > 0 && str[at - 1] !== '\n' && next !== undefined && /[\p{L}\p{N}(\[“"'`*_]/u.test(next);
+      return between ? (a || b) : '';
+    });
 }

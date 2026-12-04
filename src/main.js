@@ -1,4 +1,5 @@
-import { Editor } from '@tiptap/core';
+import { Editor, createDocument } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -7,6 +8,9 @@ import { Comment, CommentPin, KeepAnchors, threads, newCid, collectAnchors, anch
 import { docToMarkdown, stripComments } from './markdown.js';
 import * as sys from './platform.js';
 import { icons } from './icons.js';
+import { computeChanges } from './diff.js';
+import { Redline, showChanges, rejectInto, acceptInto } from './redline.js';
+import { openSideWindow } from './sidewindow.js';
 // Pretendard split into ~90 small pieces by Unicode range: only the pieces whose
 // characters are on screen get loaded, instead of one 2 MB file.
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
@@ -63,10 +67,10 @@ function buildEditor(tab, markdown) {
       TableKit.configure({ table: { resizable: false } }),
       Placeholder.configure({ placeholder: '여기에 바로 쓰거나, Markdown 파일을 열어 시작하세요.' }),
       Markdown.configure({ html: true, tightLists: true, bulletListMarker: '-', linkify: false, breaks: false, transformPastedText: true }),
-      Comment, CommentPin, KeepAnchors,
+      Comment, CommentPin, KeepAnchors, Redline,
     ],
     content: markdown,
-    onUpdate: () => { setDirty(tab, true); if (tab === cur) refresh(); },
+    onUpdate: () => { setDirty(tab, true); if (tab === cur) refresh(); if (tab.compare) scheduleCompare(tab); },
     onSelectionUpdate: () => { if (tab === cur) { syncActiveFromSelection(); updateFormatBar(); updateBubble(); } },
     onFocus: () => { if (tab === cur) { updateWelcome(); scheduleLayout(); updateBubble(); } },
     onBlur: () => setTimeout(() => { if (tab === cur) { updateWelcome(); scheduleLayout(); updateBubble(); } }, 150),
@@ -76,6 +80,8 @@ function buildEditor(tab, markdown) {
     if (pin) activate(pin.dataset.pin);
   });
   if (tab === cur) { cardsKey = ''; refresh(); updateFormatBar(); }
+  if (tab.views) tab.views.forEach(v => v.attach(tab.editor)); // windows on this tab follow the new editor
+  if (tab.compare) { tab.compare.at = null; scheduleCompare(tab, 0); }
 }
 
 // ---------- tabs ----------
@@ -116,7 +122,7 @@ function wakeTab(t) {
   buildEditor(t, md);
 }
 function trimLiveTabs() {
-  tabs.filter(t => t.editor && t !== cur).sort((a, b) => b.used - a.used).slice(LIVE_TABS - 1).forEach(sleepTab);
+  tabs.filter(t => t.editor && t !== cur && !(t.views && t.views.length)).sort((a, b) => b.used - a.used).slice(LIVE_TABS - 1).forEach(sleepTab);
 }
 
 function switchTo(tab) {
@@ -140,6 +146,8 @@ function switchTo(tab) {
   scroller.scrollTo({ top: cur.scrollTop, behavior: 'instant' });
   rememberSession();
   trimLiveTabs();
+  renderCmpBar();
+  if (cur.compare) scheduleCompare(cur, 0);
 }
 
 async function closeTab(tab) {
@@ -150,6 +158,7 @@ async function closeTab(tab) {
   }
   const i = tabs.indexOf(tab);
   if (tab === cur && sourceMode) setSourceMode(false, true);
+  if (tab.views) [...tab.views].forEach(v => v.close());
   forgetThreads(tab);
   if (tab.editor) tab.editor.destroy();
   tab.el.remove();
@@ -177,6 +186,7 @@ function renderTabs() {
     b.append(el('span', 'tab-dot'), el('button', 'tab-x', icon('close-linear')));
     b.lastChild.dataset.tip = '탭 닫기 · Ctrl+W';
     tabsEl.insertBefore(b, add);
+    if (t.views) t.views.forEach(v => v.setTitle(t.fileName));
   }
   const on = tabsEl.querySelector('.tab.on');
   if (on) {
@@ -253,6 +263,8 @@ async function openPath(path, { quiet = false, background = false, loaded = null
     const tab = background ? newTab({ asleep: true }) : isBlank(cur) ? cur : newTab();
     tab.filePath = path; tab.fileName = sys.baseName(path); tab.lastMtime = m; tab.scrollTop = 0;
     loadInto(tab, raw);
+    tab.compare = null;
+    loadCompare(tab);
     if (background) renderTabs();
     else if (tab === cur) { scroller.scrollTop = 0; renderTabs(); refresh(); } else switchTo(tab);
     rememberSession();
@@ -278,10 +290,10 @@ async function openFile() {
   const paths = await sys.chooseOpen();
   for (const p of paths) await openPath(p);
 }
-async function save(as = false, tab = cur) {
+async function save(as = false, tab = cur, defaultPath = null) {
   let path = tab.filePath;
   if (as || !path) {
-    path = await sys.chooseSave(tab.filePath || tab.fileName);
+    path = await sys.chooseSave(defaultPath || tab.filePath || tab.fileName);
     if (!path) return false;
   }
   const other = tabs.find(t => t !== tab && t.filePath === path);
@@ -290,8 +302,10 @@ async function save(as = false, tab = cur) {
   try {
     await sys.writeText(path, toDisk(tab, currentMarkdown(tab)));
     tab.lastMtime = await sys.fileMtime(path);
+    const moved = path !== tab.filePath;
     tab.filePath = path; tab.fileName = sys.baseName(path);
     tab.externalPending = false;
+    if (moved && tab.compare) persistCompare(tab); // the comparison goes with the new file
     if (tab === cur) $('#banner').hidden = true;
     setDirty(tab, false);
     rememberSession();
@@ -377,7 +391,9 @@ function setSourceMode(on, silent = false) {
   $('#btnSource').classList.toggle('on', on);
   hideBubble();
   scheduleOutline();
-  if (on) source.focus(); else scheduleLayout();
+  if (cur.views) cur.views.forEach(v => v.refresh());
+  if (on) { hideChPop(); showChanges(cur.editor, null); source.focus(); } else { scheduleLayout(); if (cur.compare) scheduleCompare(cur, 0); }
+  renderCmpBar();
 }
 source.addEventListener('input', () => setDirty(cur, true));
 
@@ -495,6 +511,7 @@ function layoutCards() {
 window.addEventListener('resize', () => { margin.querySelectorAll('.card textarea').forEach(autosize); scheduleLayout(); updateBubble(); });
 
 const activeStyle = document.createElement('style');
+activeStyle.dataset.local = ''; // not copied into a side window
 document.head.appendChild(activeStyle);
 function updateActiveStyle() {
   const a = cur && cur.activeCid;
@@ -541,7 +558,8 @@ function overlappingCid(state, from, to) {
   return hit;
 }
 
-function addComment() {
+// prefill: text the memo starts with; pin: a pin at the cursor instead of the whole paragraph
+function addComment(prefill = '', pin = false) {
   if (!cur) return;
   if (sourceMode) { toast('원문 보기에서는 메모를 달 수 없습니다. 원문 버튼을 다시 눌러 주세요'); return; }
   const ed = editor();
@@ -552,7 +570,7 @@ function addComment() {
   let { from, to, $from, $to } = sel;
   if (!$from.parent.isTextblock) { toast('메모를 달 문장을 먼저 선택하세요'); return; }
   if ($from.parent.type.spec.code) { toast('코드 블록에는 메모를 달 수 없습니다'); return; }
-  if (from === to) { from = $from.start(); to = $from.end(); }
+  if (from === to && !pin) { from = $from.start(); to = $from.end(); }
   else if (!$from.sameParent($to)) { to = $from.end(); toast('메모는 한 문단 안에만 달 수 있어 첫 문단까지만 잡았습니다'); }
   // pins and line breaks at the edges are trimmed like spaces
   const txt = state.doc.textBetween(from, to, ' ', ' ');
@@ -563,7 +581,7 @@ function addComment() {
   if (hit) { activate(hit); focusCard(hit, '.reply'); toast('이미 메모가 있는 부분입니다. 답글로 이어 주세요'); return; }
 
   const cid = newCid();
-  threads.set(cid, [{ author, text: '' }]);
+  threads.set(cid, [{ author, text: prefill, prefill }]);
   const tr = to > from
     ? state.tr.addMark(from, to, state.schema.marks.comment.create({ cid }))
     : state.tr.insert(from, state.schema.nodes.commentPin.create({ cid }));
@@ -649,7 +667,7 @@ margin.addEventListener('focusout', e => {
   const cid = card.dataset.cid;
   setTimeout(() => {
     const msgs = threads.get(cid);
-    if (msgs && !card.contains(document.activeElement) && msgs.every(m => !m.text.trim()) && margin.contains(card)) removeThread(cid);
+    if (msgs && !card.contains(document.activeElement) && msgs.every(m => !m.text.trim() || m.text === m.prefill) && margin.contains(card)) removeThread(cid);
   }, 200);
 });
 
@@ -736,8 +754,16 @@ function renderOutline() {
     while (i + 1 < hs.length && hs[i + 1].pos <= at) i++;
     if (i >= 0) counts[i]++;
   }
+  // sections with changes against the earlier version
+  const chg = hs.map(() => 0);
+  const cmp = cur.compare;
+  if (cmp && cmp.on && cmp.changes && !sourceMode) for (const c of cmp.changes) {
+    let i = -1;
+    while (i + 1 < hs.length && hs[i + 1].pos <= c.from) i++;
+    if (i >= 0) chg[i]++;
+  }
   outlineHs = hs;
-  const key = cur.id + '|' + sourceMode + '|' + hs.map((h, i) => h.level + h.text + ':' + counts[i]).join('\n');
+  const key = cur.id + '|' + sourceMode + '|' + hs.map((h, i) => h.level + h.text + ':' + counts[i] + ':' + !!chg[i]).join('\n');
   if (key !== outlineKey) {
     outlineKey = key;
     outlineIdx = -1;
@@ -754,6 +780,7 @@ function renderOutline() {
         b.title = h.text;
         const t = el('span', 'ol-text'); t.textContent = h.text || '(빈 제목)';
         b.appendChild(t);
+        if (chg[i]) { const c = el('span', 'ol-ch'); c.dataset.tip = '바뀐 곳이 있는 절'; b.appendChild(c); }
         if (counts[i]) { const c = el('span', 'ol-count'); c.textContent = counts[i]; b.appendChild(c); }
         outlineList.appendChild(b);
       });
@@ -854,7 +881,9 @@ $('#btnOpen').onclick = openFile;
 $('#btnSave').onclick = () => save(false);
 $('#btnSaveAs').onclick = () => save(true);
 $('#btnAdd').addEventListener('mousedown', e => e.preventDefault());
-$('#btnAdd').onclick = addComment;
+$('#btnAdd').onclick = () => addComment();
+$('#btnCompare').onclick = async () => { const [p] = await sys.chooseOpen(); if (p) compareWith(p); };
+$('#btnWindow').onclick = () => openWindow();
 $('#btnPrev').onclick = () => nav(-1);
 $('#btnNext').onclick = () => nav(1);
 $('#btnSource').onclick = () => setSourceMode(!sourceMode);
@@ -922,14 +951,314 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
+// ---------- compare with an earlier version ("redline") ----------
+// tab.compare = {basePath, baseName, md, on, changes, at, doc, schema}. `md` is the earlier
+// version's text without memos, taken when the comparison starts and kept, with accepted
+// changes taken into it, in the app's settings folder (keyed by the file), so it survives
+// restarts and edits of the earlier file.
+const cmpbar = $('#cmpbar'), chpop = $('#chpop');
+const recordKey = path => {
+  let h = 0x811c9dc5;
+  for (const ch of path) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return 'compare-' + h.toString(16).padStart(8, '0');
+};
+const cleanText = raw => stripComments((raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw).replace(/\r\n?/g, '\n'));
+const shorten = (s, n = 120) => { s = s.replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
+
+function persistCompare(tab) {
+  if (!tab.filePath) return;
+  const c = tab.compare;
+  sys.appWrite(recordKey(tab.filePath), c ? JSON.stringify({ path: tab.filePath, basePath: c.basePath, baseName: c.baseName, md: c.md, on: c.on }) : '');
+}
+async function loadCompare(tab) {
+  const path = tab.filePath;
+  if (!path) return;
+  let rec;
+  try { rec = JSON.parse(await sys.appRead(recordKey(path)) || 'null'); } catch { rec = null; }
+  if (!rec || rec.path !== path || tab.filePath !== path || tab.compare) return;
+  tab.compare = { basePath: rec.basePath, baseName: rec.baseName, md: rec.md, on: rec.on !== false };
+  if (tab === cur) { renderCmpBar(); scheduleCompare(tab, 0); }
+}
+function baseDoc(tab) {
+  const c = tab.compare;
+  if (!c.doc || c.schema !== tab.editor.schema) {
+    c.doc = createDocument(tab.editor.storage.markdown.parser.parse(c.md), tab.editor.schema);
+    c.schema = tab.editor.schema;
+  }
+  return c.doc;
+}
+let cmpTimer;
+function scheduleCompare(tab, ms = 250) {
+  clearTimeout(cmpTimer);
+  cmpTimer = setTimeout(() => { if (tab === cur) runCompare(); }, ms);
+}
+// Works out the changes now and shows them (unless hidden or in the Markdown view).
+function runCompare() {
+  clearTimeout(cmpTimer);
+  const tab = cur;
+  if (!tab || !tab.editor) return [];
+  const c = tab.compare;
+  if (!c) { renderCmpBar(); return []; }
+  const doc = tab.editor.state.doc;
+  if (c.at !== doc || c.schema !== tab.editor.schema) {
+    c.changes = computeChanges(baseDoc(tab), doc);
+    c.at = doc;
+  }
+  showChanges(tab.editor, c.on && !sourceMode ? c.changes : null);
+  renderCmpBar();
+  scheduleOutline();
+  return c.changes;
+}
+// changes that match the document as it is right now
+const currentChanges = () => (cur && cur.compare ? runCompare() : []);
+
+async function compareWith(path, tab = cur) {
+  if (!tab || !tab.editor || isBlank(tab)) { toast('비교할 문서를 먼저 여세요'); return false; }
+  if (path === tab.filePath) { sys.alertBox('지금 문서와 같은 파일입니다. 비교할 이전 판 파일을 고르세요.'); return false; }
+  if (tab === cur && sourceMode) setSourceMode(false);
+  let raw;
+  try { [raw] = await readFile(path); } catch (err) { sys.alertBox('비교할 파일을 열 수 없습니다: ' + (err.message || err)); return false; }
+  tab.compare = { basePath: path, baseName: sys.baseName(path), md: cleanText(raw), on: true };
+  persistCompare(tab);
+  if (tab !== cur) switchTo(tab);
+  const n = runCompare().length;
+  toast(n ? `'${tab.compare.baseName}'과(와) 비교합니다 · 바뀐 곳 ${n}곳` : `'${tab.compare.baseName}'과(와) 내용이 같습니다`);
+  return true;
+}
+function endCompare(tab = cur) {
+  if (!tab.compare) return;
+  tab.compare = null;
+  persistCompare(tab);
+  if (tab.editor) showChanges(tab.editor, null);
+  hideChPop();
+  renderCmpBar();
+  scheduleOutline();
+}
+// the earlier version moves on: accepted changes stop being differences
+function setBaseline(tab, md) {
+  const c = tab.compare;
+  c.md = md; c.doc = null; c.at = null;
+  persistCompare(tab);
+  runCompare();
+}
+function acceptChanges(list) {
+  if (!list.length) return;
+  const ed = cur.editor;
+  try {
+    const next = acceptInto(baseDoc(cur), ed.state.doc, list);
+    setBaseline(cur, stripComments(ed.storage.markdown.serializer.serialize(next)));
+  } catch (err) { console.error(err); toast('이 변경은 수락하지 못했습니다'); }
+}
+function acceptAll() {
+  if (!cur.compare) return;
+  setBaseline(cur, stripComments(currentMarkdown()));
+  toast('모든 변경을 수락했습니다');
+}
+function rejectChanges(list) {
+  if (!list.length) return;
+  const ed = cur.editor;
+  try {
+    const tr = rejectInto(ed.state.tr, baseDoc(cur), list);
+    if (tr.docChanged) ed.view.dispatch(tr);
+  } catch (err) { console.error(err); toast('이 변경은 되돌리지 못했습니다'); return; }
+  ed.view.focus(); // so Ctrl+Z undoes it right away
+  runCompare();
+}
+async function rejectAll() {
+  const list = currentChanges();
+  if (!list.length) return;
+  if (!(await sys.ask(`바뀐 곳 ${list.length}곳을 모두 이전 판대로 되돌릴까요? (Ctrl+Z로 취소할 수 있습니다)`, '모두 거부', '취소'))) return;
+  rejectChanges(list);
+  toast('모든 변경을 거부했습니다');
+}
+// A memo about a change. On removed text (which is not in the document any more) the memo
+// is a pin at that spot that quotes what was removed.
+function memoOnChange(ch) {
+  const ed = cur.editor, doc = ed.state.doc;
+  hideChPop();
+  if (ch.kind === 'del' || ch.kind === 'block-del') {
+    let $p = doc.resolve(Math.min(ch.from, doc.content.size));
+    if (!$p.parent.isTextblock) $p = TextSelection.near($p, -1).$head;
+    if (!$p.parent.isTextblock || $p.parent.type.spec.code) { toast('이 자리에는 메모를 달 수 없습니다'); return; }
+    ed.commands.setTextSelection($p.pos); // no focus(): it lands a frame later and would steal the memo box's focus
+    addComment(`[삭제된 부분: "${shorten(ch.delText)}"] `, true);
+    return;
+  }
+  let from = ch.from, to = ch.to;
+  if (ch.kind === 'block-ins') { const n = doc.nodeAt(ch.block); from = ch.block + 1; to = from + n.content.size; }
+  ed.commands.setTextSelection({ from, to });
+  addComment(ch.kind === 'rep' ? `[바뀌기 전: "${shorten(ch.delText)}"] ` : '');
+}
+
+const KIND = { ins: '추가', del: '삭제', rep: '바뀜', 'block-ins': '문단 추가', 'block-del': '문단 삭제' };
+function renderCmpBar() {
+  const c = cur && cur.compare;
+  cmpbar.hidden = !c;
+  document.body.classList.toggle('comparing', !!c);
+  setTopHeight();
+  if (!c) return;
+  const n = c.changes ? c.changes.length : 0;
+  $('#cmpBase').textContent = c.baseName;
+  cmpbar.querySelector('.cmp-what').dataset.tip = c.basePath;
+  $('#cmpCount').textContent = sourceMode ? '원문 보기 중에는 표시하지 않습니다' : n ? `바뀐 곳 ${n}` : '차이 없음';
+  $('#cmpShow').innerHTML = icon(c.on ? 'eye-closed-linear' : 'eye-linear') + `<span>${c.on ? '표시 끄기' : '표시 켜기'}</span>`;
+  for (const id of ['#cmpPrev', '#cmpNext', '#cmpAcceptAll', '#cmpRejectAll']) $(id).disabled = !n || !c.on || sourceMode;
+}
+function gotoChange(dir) {
+  const list = currentChanges();
+  const c = cur.compare;
+  if (!list.length || !c.on) return;
+  const sorted = [...list].sort((a, b) => a.from - b.from || a.id - b.id);
+  const top = scroller.getBoundingClientRect().top + 60;
+  // the next change below (or above) the current one, or the reading line
+  let i = sorted.findIndex(x => x.id === c.focus);
+  if (i < 0) {
+    i = sorted.findIndex(x => { const e = chEl(x.id); return e && e.getBoundingClientRect().top > top + 2; });
+    if (dir < 0) i = (i < 0 ? sorted.length : i) - 1; else if (i < 0) i = 0;
+  } else i += dir;
+  i = (i + sorted.length) % sorted.length;
+  const ch = sorted[i];
+  c.focus = ch.id;
+  const e = chEl(ch.id);
+  if (!e) return;
+  const r = e.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+  scroller.scrollTo({ top: scroller.scrollTop + r.top - sr.top - sr.height / 3, behavior: 'instant' });
+  flash(ch.id);
+  showChPop(chEl(ch.id), ch);
+}
+const chEl = id => cur.editor.view.dom.querySelector(`[data-ch="${id}"]`);
+function flash(id) {
+  cur.editor.view.dom.querySelectorAll(`[data-ch="${id}"]`).forEach(e => { e.classList.remove('gl-flash'); void e.offsetWidth; e.classList.add('gl-flash'); });
+}
+$('#cmpPrev').onclick = () => gotoChange(-1);
+$('#cmpNext').onclick = () => gotoChange(1);
+$('#cmpAcceptAll').onclick = acceptAll;
+$('#cmpRejectAll').onclick = rejectAll;
+$('#cmpShow').onclick = () => { const c = cur.compare; c.on = !c.on; persistCompare(cur); hideChPop(); runCompare(); };
+$('#cmpNextVer').onclick = () => saveNextVersion();
+$('#cmpClose').onclick = () => endCompare();
+
+// report_v2.md -> report_v2.1.md, report_v2.1.md -> report_v2.2.md, report.md -> report_v2.md
+function nextVersionPath(path) {
+  const name = sys.baseName(path), dir = path.slice(0, path.length - name.length);
+  const ext = (name.match(/\.[^.]+$/) || [''])[0];
+  const stem = name.slice(0, name.length - ext.length);
+  const all = [...stem.matchAll(/v(\d+)(?:\.(\d+))?(?![\d.])/gi)];
+  const m = all[all.length - 1];
+  if (!m) return dir + stem + '_v2' + ext;
+  const next = m[2] != null ? `${m[1]}.${+m[2] + 1}` : `${m[1]}.1`;
+  return dir + stem.slice(0, m.index + 1) + next + stem.slice(m.index + m[0].length) + ext;
+}
+async function saveNextVersion(tab = cur) {
+  const ok = await save(true, tab, nextVersionPath(tab.filePath || tab.fileName));
+  if (ok && tab.compare) toast(`'${tab.fileName}'(으)로 저장했습니다 · '${tab.compare.baseName}'과(와)의 비교는 계속됩니다`);
+  return ok;
+}
+
+// the small menu over a change: accept / reject / memo
+let popFor = null, popTimer;
+function showChPop(target, ch) {
+  if (!target || !ch) return;
+  clearTimeout(popTimer);
+  popFor = ch;
+  chpop.querySelector('.chp-kind').textContent = KIND[ch.kind];
+  chpop.classList.add('show');
+  const r = target.getBoundingClientRect(), w = chpop.offsetWidth, h = chpop.offsetHeight;
+  const minTop = scroller.getBoundingClientRect().top + 6;
+  let y = r.top - h - 8;
+  if (y < minTop) y = r.bottom + 8;
+  chpop.style.left = Math.min(innerWidth - w - 12, Math.max(12, r.left + Math.min(r.width, 240) / 2 - w / 2)) + 'px';
+  chpop.style.top = y + 'px';
+}
+function hideChPop() { clearTimeout(popTimer); chpop.classList.remove('show'); popFor = null; }
+const hideChPopSoon = () => { clearTimeout(popTimer); popTimer = setTimeout(hideChPop, 350); };
+editorHost.addEventListener('mouseover', e => {
+  const t = e.target.closest('[data-ch]');
+  if (!t || !cur.compare || pointerDown) return;
+  const list = currentChanges();
+  const ch = list.find(x => String(x.id) === t.dataset.ch);
+  if (ch) showChPop(t, ch);
+});
+editorHost.addEventListener('mouseout', e => { if (e.target.closest('[data-ch]')) hideChPopSoon(); });
+chpop.addEventListener('mouseenter', () => clearTimeout(popTimer));
+chpop.addEventListener('mouseleave', hideChPopSoon);
+chpop.addEventListener('mousedown', e => e.preventDefault());
+chpop.addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b || !popFor) return;
+  // the menu was opened on the document as it was: find the same change again if it moved
+  const was = popFor, now = currentChanges();
+  const ch = now.find(x => x.kind === was.kind && x.from === was.from && x.insText === was.insText && x.delText === was.delText)
+    || now.find(x => x.kind === was.kind && x.insText === was.insText && x.delText === was.delText);
+  hideChPop();
+  if (!ch) return;
+  if (b.dataset.act === 'accept') acceptChanges([ch]);
+  else if (b.dataset.act === 'reject') rejectChanges([ch]);
+  else memoOnChange(ch);
+});
+scroller.addEventListener('scroll', () => { if (chpop.classList.contains('show')) hideChPop(); }, { passive: true });
+
+// ---------- drag and drop: open, or compare with the document on screen ----------
+const dropHint = $('#dropHint');
+function zoneAt(x, y) {
+  if (x == null) return null;
+  for (const z of dropHint.querySelectorAll('.dz')) {
+    const r = z.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return z.dataset.zone;
+  }
+  return null;
+}
+let dragZone = 'open';
+function onDrag({ type, paths, x, y }) {
+  if (type === 'leave') { document.body.classList.remove('dragging'); return; }
+  const canCompare = !!(cur && cur.editor && !isBlank(cur));
+  dropHint.classList.toggle('no-compare', !canCompare);
+  document.body.classList.add('dragging');
+  const z = zoneAt(x, y);
+  if (z) dragZone = z === 'compare' && !canCompare ? 'open' : z;
+  else if (type === 'enter') dragZone = 'open';
+  dropHint.querySelectorAll('.dz').forEach(e => e.classList.toggle('hot', e.dataset.zone === dragZone));
+  if (type !== 'drop') return;
+  document.body.classList.remove('dragging');
+  if (!paths || !paths.length) return;
+  if (dragZone === 'compare') {
+    if (paths.length > 1) toast('비교는 파일 하나로만 합니다. 첫 파일과 비교합니다');
+    return compareWith(paths[0]);
+  }
+  return (async () => { for (const p of paths) await openPath(p); })();
+}
+
+// ---------- 새 창: the same document in a second window ----------
+function openWindow(tab = cur) {
+  if (!tab) return null;
+  if (tab === cur && sourceMode) setSourceMode(false);
+  const v = openSideWindow({
+    editor: () => tab.editor, title: () => tab.fileName, icon, threads, fontSize,
+    locked: () => tab === cur && sourceMode,
+    save: as => save(as, tab),
+    undo: () => tab.editor.commands.undo(), redo: () => tab.editor.commands.redo(),
+    scrollTop: () => (tab === cur ? scroller.scrollTop : tab.scrollTop),
+    headingsOf,
+    onClosed: w => { tab.views = (tab.views || []).filter(x => x !== w); },
+    failed: () => toast('새 창을 열 수 없습니다'),
+  });
+  if (!v) { toast('새 창을 열지 못했습니다'); return null; }
+  (tab.views ||= []).push(v);
+  return v;
+}
+function closeAllWindows() { for (const t of tabs) if (t.views) [...t.views].forEach(v => v.close()); }
+
 // ---------- startup ----------
-sys.onFileDrop(async paths => { for (const p of paths) await openPath(p); });
+sys.onFileDrop(onDrag);
+window.addEventListener('pagehide', closeAllWindows);
 sys.onCloseRequested({
   sync: () => { writeSession(); return tabs.some(t => t.dirty); },
   async: async () => {
     await writeSession();
     const n = tabs.filter(t => t.dirty).length;
-    return n > 0 && !(await sys.ask(`저장하지 않은 문서가 ${n}개 있습니다. 저장하지 않고 닫을까요?`, '닫기', '취소'));
+    const block = n > 0 && !(await sys.ask(`저장하지 않은 문서가 ${n}개 있습니다. 저장하지 않고 닫을까요?`, '닫기', '취소'));
+    if (!block) closeAllWindows();
+    return block;
   },
 });
 applyOutline();
@@ -961,6 +1290,8 @@ switchTo(newTab());
     sessionReady = true;
     rememberSession();
   }
+  const check = await sys.selftestOutput();
+  if (check) (await import('./selftest.js')).selftest(check, window.__glossa);
 })();
 
 // hooks for automated tests
@@ -968,4 +1299,6 @@ window.__glossa = {
   get editor() { return cur.editor; }, threads, openPath, save, addComment, currentMarkdown, removeThread,
   get dirty() { return cur.dirty; }, setSourceMode, get tabs() { return tabs; }, switchTo, closeTab, newTab,
   get cur() { return cur; }, toggleOutline,
+  compareWith, endCompare, acceptChanges, rejectChanges, memoOnChange, currentChanges, saveNextVersion, nextVersionPath,
+  drag: onDrag, openWindow, closeAllWindows, recordKey,
 };

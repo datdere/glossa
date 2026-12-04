@@ -63,6 +63,23 @@ export async function saveSession(data) {
   if (!isDesktop) { localStorage.setItem('glossa.session', text); return; }
   try { await (await tauri()).core.invoke('save_session', { data: text }); } catch {}
 }
+// Small records the app keeps for itself (e.g. a comparison's earlier version), by key.
+// Empty text removes the record.
+export async function appRead(key) {
+  if (!isDesktop) return localStorage.getItem('glossa.app.' + key) || '';
+  try { return await (await tauri()).core.invoke('app_read', { key }); } catch { return ''; }
+}
+export async function appWrite(key, data) {
+  if (!isDesktop) { if (data) localStorage.setItem('glossa.app.' + key, data); else localStorage.removeItem('glossa.app.' + key); return; }
+  try { await (await tauri()).core.invoke('app_write', { key, data }); } catch {}
+}
+export async function selftestOutput() {
+  if (!isDesktop) return null;
+  try { return await (await tauri()).core.invoke('selftest_output'); } catch { return null; }
+}
+export async function quit() {
+  if (isDesktop) await (await tauri()).win.destroy();
+}
 export async function setTitle(title) {
   document.title = title;
   if (isDesktop) (await tauri()).win.setTitle(title).catch(() => {});
@@ -75,14 +92,13 @@ export async function alertBox(message) {
   if (!isDesktop) { alert(message); return; }
   await (await tauri()).dialog.message(message, { title: 'Glossa', kind: 'error' });
 }
+// cb({type: 'enter'|'over'|'drop'|'leave', paths, x, y}); x, y in CSS pixels of the window
 export async function onFileDrop(cb) {
   if (!isDesktop) return;
   const { webview } = await tauri();
   await webview.onDragDropEvent(e => {
-    const p = e.payload;
-    if (p.type === 'drop' && p.paths && p.paths.length) cb(p.paths);
-    document.body.classList.toggle('dragging', p.type === 'enter' || p.type === 'over');
-    if (p.type === 'drop' || p.type === 'leave') document.body.classList.remove('dragging');
+    const p = e.payload, pos = p.position, k = window.devicePixelRatio || 1;
+    cb({ type: p.type, paths: p.paths, x: pos ? pos.x / k : null, y: pos ? pos.y / k : null });
   });
 }
 export async function onCloseRequested(shouldBlock) {

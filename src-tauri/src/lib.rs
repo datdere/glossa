@@ -80,13 +80,68 @@ async fn save_session(app: tauri::AppHandle, data: String) -> Result<(), String>
     .await
 }
 
+/// Small records the app keeps for itself, one file per key in the config folder's
+/// `records` folder. Keys are made by the app (letters, digits, '-').
+fn record_file(app: &tauri::AppHandle, key: &str) -> Result<std::path::PathBuf, String> {
+    if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("bad key".into());
+    }
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?.join("records");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(format!("{key}.json")))
+}
+
+#[tauri::command]
+async fn app_read(app: tauri::AppHandle, key: String) -> Result<String, String> {
+    let path = record_file(&app, &key)?;
+    off_thread(move || match fs::read_to_string(path) {
+        Ok(s) => Ok(s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    })
+    .await
+}
+
+/// Empty data removes the record.
+#[tauri::command]
+async fn app_write(app: tauri::AppHandle, key: String, data: String) -> Result<(), String> {
+    let path = record_file(&app, &key)?;
+    off_thread(move || {
+        if data.is_empty() {
+            return match fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            };
+        }
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, data).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Where to write the result of a self-check, when the app is started for one.
+#[tauri::command]
+fn selftest_output() -> Option<String> {
+    std::env::var("GLOSSA_SELFTEST").ok().filter(|s| !s.is_empty())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            read_text, write_text, file_mtime, initial_file, load_session, save_session
+            read_text, write_text, file_mtime, initial_file, load_session, save_session, app_read,
+            app_write, selftest_output
         ])
+        // "새 창" windows belong to the main one: closing it ends the app
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::Destroyed = event {
+                    window.app_handle().exit(0);
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Glossa");
 }

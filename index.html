@@ -44,6 +44,8 @@
       <span id="count">0</span>
       <button class="ib sm" id="btnNext" data-tip="다음 메모"><i data-icon="alt-arrow-right-linear"></i></button>
     </div>
+    <button class="ib" id="btnCompare" data-tip="이전 판과 비교 · 파일을 창에 끌어다 놓아도 됩니다"><i data-icon="transfer-horizontal-linear"></i></button>
+    <button class="ib" id="btnWindow" data-tip="새 창으로 보기 · 같은 문서를 다른 창에서 함께 고칩니다"><i data-icon="window-frame-linear"></i></button>
     <button class="ib" id="btnSource" data-tip="Markdown 원문 보기"><i data-icon="code-square-linear"></i></button>
     <button class="ib" id="btnPrompt" data-tip="Claude 지시문 복사"><i data-icon="clipboard-text-linear"></i></button>
     <button class="ib" id="btnClean" data-tip="메모를 뺀 사본 저장"><i data-icon="broom-linear"></i></button>
@@ -66,6 +68,21 @@
   <span>파일이 바깥에서 바뀌었습니다. 아직 저장하지 않은 편집이 있습니다.</span>
   <button id="bnReload">다시 불러오기</button>
   <button id="bnIgnore" class="ghost">내 편집 유지</button>
+</div>
+
+<div id="cmpbar" hidden>
+  <span class="cmp-what"><i data-icon="transfer-horizontal-linear"></i><span>비교 기준</span><b id="cmpBase"></b></span>
+  <span id="cmpCount"></span>
+  <div class="stepper">
+    <button class="ib sm" id="cmpPrev" data-tip="이전 변경"><i data-icon="alt-arrow-left-linear"></i></button>
+    <button class="ib sm" id="cmpNext" data-tip="다음 변경"><i data-icon="alt-arrow-right-linear"></i></button>
+  </div>
+  <span class="cmp-gap"></span>
+  <button id="cmpShow" class="ghost"></button>
+  <button id="cmpAcceptAll" class="ghost" data-tip="이전 판을 지금 문서에 맞춥니다 · 문서는 그대로"><i data-icon="check-circle-linear"></i><span>모두 수락</span></button>
+  <button id="cmpRejectAll" class="ghost" data-tip="문서를 이전 판대로 되돌립니다"><i data-icon="close-circle-linear"></i><span>모두 거부</span></button>
+  <button id="cmpNextVer" data-tip="v2 → v2.1처럼 다음 판 이름으로 저장하고 비교를 이어갑니다"><i data-icon="file-download-linear"></i><span>다음 판으로 저장</span></button>
+  <button class="ib sm" id="cmpClose" data-tip="비교 끝내기"><i data-icon="close-linear"></i></button>
 </div>
 
 <main id="scroller">
@@ -105,7 +122,17 @@
 </button>
 <div id="toast" role="status"></div>
 <div id="tip" role="tooltip"></div>
-<div id="dropHint"><div><i data-icon="document-add-linear"></i><span>놓으면 열립니다</span></div></div>
+<div id="chpop" role="menu">
+  <span class="chp-kind"></span>
+  <button data-act="accept"><i data-icon="check-circle-linear"></i><span>수락</span></button>
+  <button data-act="reject"><i data-icon="close-circle-linear"></i><span>거부</span></button>
+  <button data-act="memo"><i data-icon="chat-round-line-linear"></i><span>메모</span></button>
+</div>
+<div id="dropHint">
+  <div class="dz" data-zone="open"><i data-icon="document-add-linear"></i><b>새 탭으로 열기</b><span>여기에 놓으면 파일이 열립니다</span></div>
+  <div class="dz" data-zone="compare"><i data-icon="transfer-horizontal-linear"></i><b>지금 문서와 비교</b>
+    <span class="dz-yes">여기에 놓은 파일을 이전 판으로 보고<br>바뀐 곳을 표시합니다</span><span class="dz-no">비교하려면 먼저 문서를 여세요</span></div>
+</div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

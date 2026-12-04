@@ -12,6 +12,7 @@ const names = [
   'check-circle-linear', 'trash-bin-minimalistic-linear', 'danger-triangle-linear', 'stars-minimalistic-linear',
   'arrow-right-linear', 'document-add-linear', 'add-circle-linear', 'minus-circle-linear', 'reply-linear',
   'refresh-linear', 'pen-linear', 'close-linear', 'add-linear', 'document-text-linear', 'list-linear',
+  'transfer-horizontal-linear', 'window-frame-linear', 'close-circle-linear', 'eye-linear', 'eye-closed-linear',
 ];
 const out = {};
 for (const n of names) {
