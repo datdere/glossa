@@ -4,6 +4,8 @@ Claude가 쓴 Markdown 초안에 Word처럼 **여백 메모**를 달고, Claude 
 
 이름은 중세 법학자들이 법전 여백에 단 주석 *glossa*에서 따왔습니다.
 
+![Glossa 화면](docs/screenshot.png)
+
 - 사람이 보는 화면(제목·목록·표가 서식대로 보이는 화면)에서 바로 고칩니다.
 - 문장을 선택하고 `Ctrl+Alt+M`을 누르면 오른쪽 여백에 메모가 붙습니다. 메모에는 답글을 이어 달 수 있습니다.
 - 메모는 MD 파일 안에 [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit) 형식으로 저장됩니다. 그래서 Claude Code가 파일만 읽어도 메모가 어느 문장에 달렸는지 압니다.
@@ -99,4 +101,11 @@ main 브랜치에 push하면 GitHub Actions가 Windows와 macOS 설치 파일을
   - `markdown.js`: Markdown 직렬화
 - `src-tauri/`: 데스크톱 셸 (Tauri 2)
 - `claude-skill/md-comments/`: Claude Code 스킬
-- `tests/`: 브라우저 테스트
+- `tests/`: 브라우저 테스트 (`node tests/screens.mjs`로 화면 사진도 만듭니다)
+- `scripts/gen-icons.mjs`: 쓰는 아이콘만 골라 `src/icons.js`로 묶습니다
+
+## 사용한 디자인 자산
+
+- 글꼴: [Pretendard](https://github.com/orioncactus/pretendard), [Instrument Serif](https://fonts.google.com/specimen/Instrument+Serif) (모두 SIL OFL 1.1)
+- 아이콘: [Solar](https://www.figma.com/community/file/1166831539721848736) by 480 Design (CC BY 4.0)
+- 디자인 원칙: [supanova-design-skill](https://github.com/uxjoseph/supanova-design-skill)을 문서 편집기에 맞게 골라 적용했습니다

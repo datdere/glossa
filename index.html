@@ -7,54 +7,98 @@
 <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-<header id="bar">
-  <span class="brand">Glossa</span>
-  <button id="btnOpen" title="열기 (Ctrl+O)">열기</button>
-  <button id="btnSave" title="저장 (Ctrl+S)">저장</button>
-  <button id="btnSaveAs" title="다른 이름으로 저장 (Ctrl+Shift+S)">다른 이름으로</button>
-  <span id="fname" title="">새 문서.md</span><span id="dirtyDot" hidden>● 저장 안 됨</span>
-  <span class="sep"></span>
-  <button id="btnAdd" class="primary" title="선택한 부분에 코멘트 (Ctrl+Alt+M / Ctrl+Shift+M)">💬 코멘트</button>
-  <button id="btnPrev" title="이전 코멘트">◀</button><span id="count">0개</span><button id="btnNext" title="다음 코멘트">▶</button>
-  <span class="grow"></span>
-  <button id="btnSource" title="Markdown 원문 보기/편집">원문</button>
-  <button id="btnPrompt" title="Claude Code에 붙여넣을 지시문 복사">Claude 지시문 복사</button>
-  <button id="btnClean" title="코멘트를 모두 뺀 사본 저장">클린본 저장</button>
-  <label class="author">작성자 <input id="author"></label>
-</header>
-<div id="fmt">
-  <select id="blockType" title="문단 형식">
-    <option value="p">본문</option><option value="1">제목 1</option><option value="2">제목 2</option>
-    <option value="3">제목 3</option><option value="4">제목 4</option>
-  </select>
-  <button data-cmd="bold" title="굵게 (Ctrl+B)"><b>B</b></button>
-  <button data-cmd="italic" title="기울임 (Ctrl+I)"><i>I</i></button>
-  <button data-cmd="strike" title="취소선"><s>S</s></button>
-  <button data-cmd="code" title="인라인 코드">&lt;/&gt;</button>
-  <span class="sep"></span>
-  <button data-cmd="bulletList" title="글머리 목록">• 목록</button>
-  <button data-cmd="orderedList" title="번호 목록">1. 목록</button>
-  <button data-cmd="blockquote" title="인용">❝ 인용</button>
-  <button data-cmd="hr" title="구분선">―</button>
-  <span class="sep"></span>
-  <button data-cmd="undo" title="실행 취소 (Ctrl+Z)">↶</button>
-  <button data-cmd="redo" title="다시 실행 (Ctrl+Y)">↷</button>
-  <span class="grow"></span>
-  <button id="zoomOut" title="글자 작게">가-</button><button id="zoomIn" title="글자 크게">가+</button>
-</div>
-<div id="banner" hidden>⚠ 파일이 외부(Claude 등)에서 변경되었습니다. 저장하지 않은 편집 내용이 있습니다.
-  <button id="bnReload">다시 불러오기 (내 편집 버림)</button><button id="bnIgnore">무시하고 계속</button></div>
-<div id="scroller">
-  <div id="page">
-    <div id="paper">
-      <div id="editor"></div>
-      <textarea id="source" spellcheck="false" hidden></textarea>
-    </div>
-    <div id="margin"><button id="selAdd" hidden title="선택한 부분에 코멘트">💬</button></div>
+<div class="grain" aria-hidden="true"></div>
+
+<header id="bar" role="toolbar" aria-label="도구 모음">
+  <div class="group file">
+    <span class="wordmark">Glossa</span>
+    <button class="ib" id="btnOpen" data-tip="열기 · Ctrl+O"><i data-icon="folder-open-linear"></i></button>
+    <button class="ib" id="btnSave" data-tip="저장 · Ctrl+S"><i data-icon="diskette-linear"></i></button>
+    <button class="ib" id="btnSaveAs" data-tip="다른 이름으로 저장 · Ctrl+Shift+S"><i data-icon="file-download-linear"></i></button>
+    <span class="doc">
+      <span id="fname">새 문서.md</span>
+      <span id="dirtyDot" hidden data-tip="저장하지 않은 변경 내용"></span>
+    </span>
   </div>
+
+  <div class="group fmt" id="fmt">
+    <select id="blockType" aria-label="문단 형식">
+      <option value="p">본문</option><option value="1">제목 1</option><option value="2">제목 2</option>
+      <option value="3">제목 3</option><option value="4">제목 4</option>
+    </select>
+    <button class="ib" data-cmd="bold" data-tip="굵게 · Ctrl+B"><i data-icon="text-bold-linear"></i></button>
+    <button class="ib" data-cmd="italic" data-tip="기울임 · Ctrl+I"><i data-icon="text-italic-linear"></i></button>
+    <button class="ib" data-cmd="strike" data-tip="취소선"><i data-icon="text-cross-linear"></i></button>
+    <button class="ib" data-cmd="code" data-tip="인라인 코드"><i data-icon="code-2-linear"></i></button>
+    <span class="rule"></span>
+    <button class="ib" data-cmd="bulletList" data-tip="글머리 목록"><i data-icon="list-bullet"></i></button>
+    <button class="ib" data-cmd="orderedList" data-tip="번호 목록"><i data-icon="list-number"></i></button>
+    <button class="ib" data-cmd="blockquote" data-tip="인용"><i data-icon="quote-linear"></i></button>
+    <button class="ib" data-cmd="hr" data-tip="구분선"><i data-icon="minus-linear"></i></button>
+    <span class="rule"></span>
+    <button class="ib" data-cmd="undo" data-tip="실행 취소 · Ctrl+Z"><i data-icon="undo-left-round-linear"></i></button>
+    <button class="ib" data-cmd="redo" data-tip="다시 실행 · Ctrl+Y"><i data-icon="undo-right-round-linear"></i></button>
+  </div>
+
+  <div class="group review">
+    <div class="stepper" aria-label="메모 이동">
+      <button class="ib sm" id="btnPrev" data-tip="이전 메모"><i data-icon="alt-arrow-left-linear"></i></button>
+      <span id="count">0</span>
+      <button class="ib sm" id="btnNext" data-tip="다음 메모"><i data-icon="alt-arrow-right-linear"></i></button>
+    </div>
+    <button class="ib" id="btnSource" data-tip="Markdown 원문 보기"><i data-icon="code-square-linear"></i></button>
+    <button class="ib" id="btnPrompt" data-tip="Claude 지시문 복사"><i data-icon="clipboard-text-linear"></i></button>
+    <button class="ib" id="btnClean" data-tip="메모를 뺀 사본 저장"><i data-icon="broom-linear"></i></button>
+    <label class="author" data-tip="메모 작성자 이름">
+      <span class="avatar" id="authorAvatar">나</span>
+      <input id="author" aria-label="작성자" spellcheck="false">
+    </label>
+    <button class="cta" id="btnAdd" data-tip="선택한 부분에 메모 · Ctrl+Alt+M">
+      <span>메모</span><span class="cta-icon"><i data-icon="chat-round-line-linear"></i></span>
+    </button>
+  </div>
+</header>
+
+<div id="banner" hidden role="alert">
+  <i data-icon="danger-triangle-linear"></i>
+  <span>파일이 바깥에서 바뀌었습니다. 아직 저장하지 않은 편집이 있습니다.</span>
+  <button id="bnReload">다시 불러오기</button>
+  <button id="bnIgnore" class="ghost">내 편집 유지</button>
 </div>
-<div id="toast"></div>
-<div id="dropHint">여기에 놓아서 열기</div>
+
+<main id="scroller">
+  <div id="page">
+    <div class="shell">
+      <article id="paper">
+        <div id="editor"></div>
+        <textarea id="source" spellcheck="false" hidden aria-label="Markdown 원문"></textarea>
+        <section id="welcome" hidden>
+          <p class="eyebrow">Markdown 검토</p>
+          <h1>초안의 여백에<br>생각을 남기세요</h1>
+          <p class="lead">Claude가 쓴 Markdown 파일을 열고, 고칠 곳은 바로 고치고, 의견은 문장 옆 메모로 남깁니다. 저장한 뒤 Claude Code에 처리를 맡기면 됩니다.</p>
+          <button class="cta lg" id="welcomeOpen"><span>파일 열기</span><span class="cta-icon"><i data-icon="arrow-right-linear"></i></span></button>
+          <ul class="keys">
+            <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>M</kbd> 메모 달기</li>
+            <li><kbd>Ctrl</kbd><kbd>S</kbd> 저장</li>
+            <li>파일을 창으로 끌어다 놓아도 열립니다</li>
+          </ul>
+        </section>
+      </article>
+    </div>
+    <aside id="margin" aria-label="메모">
+      <button id="selAdd" hidden data-tip="선택한 부분에 메모"><i data-icon="chat-round-line-linear"></i></button>
+    </aside>
+  </div>
+</main>
+
+<div id="zoom" aria-label="글자 크기">
+  <button class="ib sm" id="zoomOut" data-tip="글자 작게 · Ctrl+-"><i data-icon="minus-circle-linear"></i></button>
+  <span id="zoomVal">16</span>
+  <button class="ib sm" id="zoomIn" data-tip="글자 크게 · Ctrl+="><i data-icon="add-circle-linear"></i></button>
+</div>
+<div id="toast" role="status"></div>
+<div id="tip" role="tooltip"></div>
+<div id="dropHint"><div><i data-icon="document-add-linear"></i><span>놓으면 열립니다</span></div></div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

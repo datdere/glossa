@@ -1,6 +1,6 @@
 [package]
 name = "glossa"
-version = "0.1.0"
+version = "0.2.0"
 description = "Markdown editor with margin comments for reviewing drafts with Claude"
 edition = "2021"
 

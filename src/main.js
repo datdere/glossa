@@ -6,6 +6,10 @@ import { Markdown } from 'tiptap-markdown';
 import { Comment, CommentPin, KeepAnchors, threads, newCid, collectAnchors, anchorPos } from './comments.js';
 import { docToMarkdown, stripComments } from './markdown.js';
 import * as sys from './platform.js';
+import { icons } from './icons.js';
+import 'pretendard/dist/web/variable/pretendardvariable.css';
+import '@fontsource/instrument-serif/400.css';
+import '@fontsource/instrument-serif/400-italic.css';
 
 const $ = s => document.querySelector(s);
 const margin = $('#margin'), selAdd = $('#selAdd'), source = $('#source'), scroller = $('#scroller');
@@ -18,8 +22,23 @@ let eol = '\n', bom = '', trailingNL = true;
 let activeCid = null, sourceMode = false, cardsKey = '';
 let author = localStorage.getItem('glossa.author') || '나';
 let fontSize = +localStorage.getItem('glossa.fs') || 16;
-$('#author').value = author;
+const icon = name => icons[name] || '';
+function paintIcons(root = document) {
+  root.querySelectorAll('i[data-icon]:empty').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
+}
+paintIcons();
+document.documentElement.style.setProperty('--pin-icon',
+  `url("data:image/svg+xml,${encodeURIComponent(icon('chat-round-dots-linear').replace(/currentColor/g, '#000'))}")`);
+const initial = name => (name || '?').trim().slice(0, 1).toUpperCase();
+function setAuthor(v) {
+  author = v.trim() || '나';
+  $('#author').value = author;
+  $('#authorAvatar').textContent = initial(author);
+  localStorage.setItem('glossa.author', author);
+}
+setAuthor(author);
 document.documentElement.style.setProperty('--fs', fontSize + 'px');
+$('#zoomVal').textContent = fontSize;
 
 // ---------- editor ----------
 function createEditor(markdown) {
@@ -34,15 +53,15 @@ function createEditor(markdown) {
         link: { openOnClick: false, autolink: false },
       }),
       TableKit.configure({ table: { resizable: false } }),
-      Placeholder.configure({ placeholder: 'Markdown 파일을 [열기] 하거나 이 창으로 끌어다 놓으세요.\n문장을 선택하고 Ctrl+Alt+M 으로 코멘트를 답니다.' }),
+      Placeholder.configure({ placeholder: '여기에 바로 쓰거나, Markdown 파일을 열어 시작하세요.' }),
       Markdown.configure({ html: true, tightLists: true, bulletListMarker: '-', linkify: false, breaks: false, transformPastedText: true }),
       Comment, CommentPin, KeepAnchors,
     ],
     content: markdown,
     onUpdate: () => { setDirty(true); refresh(); },
     onSelectionUpdate: () => { syncActiveFromSelection(); updateFormatBar(); },
-    onFocus: () => scheduleLayout(),
-    onBlur: () => setTimeout(scheduleLayout, 150),
+    onFocus: () => { updateWelcome(); scheduleLayout(); },
+    onBlur: () => setTimeout(() => { updateWelcome(); scheduleLayout(); }, 150),
   });
   editor.view.dom.addEventListener('click', e => {
     const pin = e.target.closest('.gl-pin');
@@ -51,6 +70,13 @@ function createEditor(markdown) {
   refresh();
   updateFormatBar();
 }
+
+function updateWelcome() {
+  const show = !filePath && !dirty && !sourceMode && editor && editor.isEmpty && !editor.isFocused;
+  $('#welcome').hidden = !show;
+  document.body.classList.toggle('welcome', show);
+}
+$('#welcomeOpen').onclick = () => openFile();
 
 function currentMarkdown() {
   return sourceMode ? source.value : docToMarkdown(editor);
@@ -104,7 +130,7 @@ async function save(as = false) {
     filePath = path; fileName = sys.baseName(path);
     externalPending = false; $('#banner').hidden = true;
     setDirty(false);
-    toast('저장했습니다 · 코멘트 ' + threadCount() + '개');
+    toast('저장했습니다 · 메모 ' + threadCount() + '개');
     return true;
   } catch (err) {
     sys.alertBox('저장하지 못했습니다: ' + (err.message || err));
@@ -117,7 +143,7 @@ async function saveClean() {
   if (!path) return;
   if (path === filePath) { sys.alertBox('원본 파일에는 덮어쓸 수 없습니다. 다른 이름을 지정하세요.'); return; }
   await sys.writeText(path, toDisk(stripComments(currentMarkdown())));
-  toast('코멘트를 뺀 사본을 저장했습니다');
+  toast('메모를 뺀 사본을 저장했습니다');
 }
 
 // watch the file for changes made outside (e.g. by Claude Code)
@@ -128,7 +154,7 @@ setInterval(async () => {
   if (m === lastMtime) return;
   if (!dirty) {
     await openPath(filePath, { quiet: true });
-    toast('파일이 외부에서 변경되어 새로 불러왔습니다 · 코멘트 ' + threadCount() + '개');
+    toast('바뀐 파일을 다시 불러왔습니다 · 메모 ' + threadCount() + '개');
   } else { externalPending = true; $('#banner').hidden = false; }
 }, 1500);
 $('#bnReload').onclick = () => filePath && openPath(filePath, { quiet: true });
@@ -144,6 +170,7 @@ function setDirty(v) {
   $('#fname').textContent = fileName;
   $('#fname').title = filePath || '';
   sys.setTitle((v ? '● ' : '') + fileName + ' — Glossa');
+  updateWelcome();
 }
 
 // ---------- source mode ----------
@@ -177,35 +204,48 @@ function anchorEl(cid) {
   return editor.view.dom.querySelector(`[data-cid="${cid}"], [data-pin="${cid}"]`);
 }
 function quoteOf(cid, a) {
-  if (!a.mark.length) return '📍 위치 코멘트 (대상 텍스트 없음)';
+  if (!a.mark.length) return '이 위치에 남긴 메모';
   const q = a.mark.map(r => editor.state.doc.textBetween(r.from, r.to, ' ')).join(' ').replace(/\s+/g, ' ').trim();
-  return '“' + (q.length > 60 ? q.slice(0, 60) + '…' : q) + '”';
+  return q.length > 60 ? q.slice(0, 60) + '…' : q;
 }
-function autosize(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+function autosize(t) {
+  if (!t.offsetParent) { t.style.height = ''; return; } // hidden: size it when shown
+  t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px';
+}
 
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const seenCids = new Set();
 function buildCards(list) {
-  margin.querySelectorAll('.card').forEach(el => el.remove());
+  margin.querySelectorAll('.card').forEach(c => c.remove());
+  let fresh = 0;
   for (const [cid] of list) {
     const msgs = threads.get(cid);
-    const card = document.createElement('div');
-    card.className = 'card'; card.dataset.cid = cid;
-    const q = document.createElement('div'); q.className = 'quote'; q.title = '본문에서 이 부분 선택';
-    card.appendChild(q);
+    const card = el('div', 'card'); card.dataset.cid = cid;
+    if (!seenCids.has(cid)) { seenCids.add(cid); card.classList.add('enter'); card.style.setProperty('--i', fresh++); }
+    const core = el('div', 'core');
+    const q = el('div', 'quote'); q.dataset.tip = '본문에서 이 부분 선택';
+    q.appendChild(el('span'));
+    core.appendChild(q);
     msgs.forEach((m, i) => {
-      const md = document.createElement('div'); md.className = 'msg'; md.dataset.i = i;
-      const who = document.createElement('div'); who.className = 'who';
-      const nm = document.createElement('span');
-      nm.className = 'name' + (/^claude$/i.test(m.author) ? ' claude' : '');
-      nm.textContent = m.author ? '@' + m.author : '(작성자 없음)';
-      const del = document.createElement('button'); del.className = 'del'; del.textContent = '×'; del.title = '이 메시지 삭제';
-      who.append(nm, del);
-      const ta = document.createElement('textarea'); ta.className = 'body'; ta.rows = 1; ta.value = m.text;
-      ta.placeholder = '코멘트 입력…';
-      md.append(who, ta); card.appendChild(md);
+      const md = el('div', 'msg'); md.dataset.i = i;
+      const who = el('div', 'who');
+      const isClaude = /^claude$/i.test(m.author);
+      const av = el('span', 'av' + (isClaude ? ' claude' : ''), isClaude ? icon('stars-minimalistic-linear') : '');
+      if (!isClaude) av.textContent = initial(m.author || '?');
+      const nm = el('span', 'name'); nm.textContent = m.author || '작성자 없음';
+      const del = el('button', 'del', icon('trash-bin-minimalistic-linear')); del.dataset.tip = '이 메시지 삭제';
+      who.append(av, nm, del);
+      const ta = el('textarea', 'body'); ta.rows = 1; ta.value = m.text; ta.placeholder = '메모를 입력하세요';
+      md.append(who, ta); core.appendChild(md);
     });
-    const foot = document.createElement('div'); foot.className = 'foot';
-    foot.innerHTML = '<textarea class="reply" rows="1" placeholder="답글 (Enter 등록, Shift+Enter 줄바꿈)"></textarea><button class="resolve" title="이 코멘트 스레드를 삭제">✓ 해결</button>';
-    card.appendChild(foot);
+    const foot = el('div', 'foot');
+    foot.append(
+      Object.assign(el('textarea', 'reply'), { rows: 1, placeholder: '답글 달기 (Enter)' }),
+      el('button', 'resolve', icon('check-circle-linear') + '<span>해결</span>'),
+    );
+    foot.lastChild.dataset.tip = '메모를 지우고 마무리합니다';
+    core.appendChild(foot);
+    card.appendChild(core);
     margin.appendChild(card);
   }
   margin.querySelectorAll('.card textarea').forEach(autosize);
@@ -223,7 +263,8 @@ function refresh() {
   const key = list.map(([cid]) => cid + ':' + threads.get(cid).length).join(',');
   if (key !== cardsKey) { cardsKey = key; buildCards(list); }
   if (activeCid && !list.some(([cid]) => cid === activeCid)) activeCid = null;
-  $('#count').textContent = list.length + '개';
+  $('#count').textContent = list.length;
+  updateWelcome();
   scheduleLayout();
 }
 function layoutCards() {
@@ -234,16 +275,16 @@ function layoutCards() {
   for (const card of margin.querySelectorAll('.card')) {
     const cid = card.dataset.cid;
     const a = anchors.get(cid);
-    const el = anchorEl(cid);
-    if (!a || !el) { card.style.display = 'none'; continue; }
+    const anchor = anchorEl(cid);
+    if (!a || !anchor) { card.style.display = 'none'; continue; }
     card.style.display = '';
     card.classList.toggle('active', cid === activeCid);
-    card.querySelector('.quote').textContent = quoteOf(cid, a);
-    const y = el.getBoundingClientRect().top - base - (a.mark.length ? 4 : 18);
+    card.querySelector('.quote span').textContent = quoteOf(cid, a);
+    const y = anchor.getBoundingClientRect().top - base - (a.mark.length ? 14 : 26);
     items.push({ cid, card, y: Math.max(0, y), h: card.offsetHeight, pos: anchorPos(a) });
   }
   items.sort((p, q) => p.y - q.y || p.pos - q.pos);
-  const G = 8, tops = [];
+  const G = 10, tops = [];
   const down = (from, b) => { for (let i = from; i < items.length; i++) { tops[i] = Math.max(items[i].y, b + G); b = tops[i] + items[i].h; } };
   const k = items.findIndex(it => it.cid === activeCid);
   if (k < 0) down(0, -Infinity);
@@ -254,17 +295,22 @@ function layoutCards() {
     if (items.length && tops[0] < 0) down(0, -Infinity);
   }
   let bottom = 0;
-  items.forEach((it, i) => { it.card.style.top = tops[i] + 'px'; bottom = Math.max(bottom, tops[i] + it.h); });
+  items.forEach((it, i) => {
+    // move with transform only (GPU-friendly); the active card steps toward the text
+    it.card.style.transform = `translate(${it.cid === activeCid ? -12 : 0}px, ${tops[i]}px)`;
+    bottom = Math.max(bottom, tops[i] + it.h);
+  });
   margin.style.minHeight = bottom + 40 + 'px';
 
-  // floating 💬 next to a text selection
+  // floating button next to a text selection
   const sel = editor.state.selection;
   if (editor.isFocused && !sel.empty && !sel.node) {
     const c = editor.view.coordsAtPos(sel.from);
     selAdd.hidden = false;
-    selAdd.style.top = Math.max(0, c.top - base - 6) + 'px';
+    selAdd.style.transform = `translateY(${Math.max(0, c.top - base - 8)}px)`;
   } else selAdd.hidden = true;
   updateActiveStyle();
+  sizeActiveReply();
 }
 window.addEventListener('resize', () => { margin.querySelectorAll('.card textarea').forEach(autosize); scheduleLayout(); });
 
@@ -272,8 +318,8 @@ const activeStyle = document.createElement('style');
 document.head.appendChild(activeStyle);
 function updateActiveStyle() {
   activeStyle.textContent = activeCid
-    ? `.ProseMirror [data-cid="${activeCid}"]{background:var(--hl-active);box-shadow:0 2px 0 #f59e0b}
-       .ProseMirror [data-pin="${activeCid}"]::before{outline:2px solid var(--accent);border-radius:3px}`
+    ? `.ProseMirror [data-cid="${activeCid}"]{background:var(--mark-on);box-shadow:0 2px 0 var(--accent)}
+       .ProseMirror [data-pin="${activeCid}"]::before{transform:scale(1.25)}`
     : '';
 }
 
@@ -288,11 +334,15 @@ function cidAtSelection() {
   return null;
 }
 function syncActiveFromSelection() {
-  if (!editor.isFocused) { scheduleLayout(); return; }
   activeCid = cidAtSelection();
   scheduleLayout();
 }
 function activate(cid) { if (activeCid !== cid) { activeCid = cid; scheduleLayout(); } }
+// the reply box is only visible on the active card, so size it once it shows
+function sizeActiveReply() {
+  const r = activeCid && margin.querySelector(`.card[data-cid="${activeCid}"] .reply`);
+  if (r) autosize(r);
+}
 
 function focusCard(cid, sel) {
   const t = margin.querySelector(`.card[data-cid="${cid}"] ${sel}`);
@@ -301,15 +351,15 @@ function focusCard(cid, sel) {
 
 function addComment() {
   if (!editor) return;
-  if (sourceMode) { toast('원문 보기에서는 코멘트를 달 수 없습니다. [원문]을 다시 눌러 문서 보기로 돌아가세요'); return; }
+  if (sourceMode) { toast('원문 보기에서는 메모를 달 수 없습니다. 원문 버튼을 다시 눌러 주세요'); return; }
   const { state } = editor;
   const sel = state.selection;
   if (sel.node && sel.node.type.name === 'commentPin') { activate(sel.node.attrs.cid); focusCard(sel.node.attrs.cid, '.reply'); return; }
   let { from, to, $from, $to } = sel;
-  if (!$from.parent.isTextblock) { toast('코멘트를 달 문장을 선택하세요'); return; }
-  if ($from.parent.type.spec.code) { toast('코드 블록 안에는 코멘트를 달 수 없습니다'); return; }
+  if (!$from.parent.isTextblock) { toast('메모를 달 문장을 먼저 선택하세요'); return; }
+  if ($from.parent.type.spec.code) { toast('코드 블록에는 메모를 달 수 없습니다'); return; }
   if (from === to) { from = $from.start(); to = $from.end(); }
-  else if (!$from.sameParent($to)) { to = $from.end(); toast('코멘트는 한 문단 안에만 달 수 있어 첫 문단까지로 맞췄습니다'); }
+  else if (!$from.sameParent($to)) { to = $from.end(); toast('메모는 한 문단 안에만 달 수 있어 첫 문단까지만 잡았습니다'); }
   // pins and line breaks at the edges are trimmed like spaces
   const txt = state.doc.textBetween(from, to, ' ', ' ');
   from += txt.length - txt.trimStart().length;
@@ -321,7 +371,7 @@ function addComment() {
     if (m) hit = m.attrs.cid;
     if (n.type.name === 'commentPin') hit = n.attrs.cid;
   });
-  if (hit) { activate(hit); focusCard(hit, '.reply'); toast('이미 코멘트가 달린 부분입니다. 답글로 추가하세요'); return; }
+  if (hit) { activate(hit); focusCard(hit, '.reply'); toast('이미 메모가 있는 부분입니다. 답글로 이어 주세요'); return; }
 
   const cid = newCid();
   threads.set(cid, [{ author, text: '' }]);
@@ -373,9 +423,9 @@ margin.addEventListener('click', e => {
   if (e.target === selAdd) { addComment(); return; }
   const card = e.target.closest('.card'); if (!card) return;
   const cid = card.dataset.cid;
-  if (e.target.classList.contains('quote')) { selectInEditor(cid); return; }
-  if (e.target.classList.contains('resolve')) { removeThread(cid); toast('코멘트를 해결(삭제)했습니다'); return; }
-  if (e.target.classList.contains('del')) {
+  if (e.target.closest('.quote')) { selectInEditor(cid); return; }
+  if (e.target.closest('.resolve')) { removeThread(cid); toast('메모를 해결했습니다'); return; }
+  if (e.target.closest('.del')) {
     const msgs = threads.get(cid);
     msgs.splice(+e.target.closest('.msg').dataset.i, 1);
     if (!msgs.length) removeThread(cid);
@@ -445,6 +495,7 @@ function zoom(d) {
   fontSize = Math.min(24, Math.max(12, fontSize + d));
   localStorage.setItem('glossa.fs', fontSize);
   document.documentElement.style.setProperty('--fs', fontSize + 'px');
+  $('#zoomVal').textContent = fontSize;
   scheduleLayout();
 }
 $('#zoomIn').onclick = () => zoom(1);
@@ -460,11 +511,8 @@ $('#btnPrev').onclick = () => nav(-1);
 $('#btnNext').onclick = () => nav(1);
 $('#btnSource').onclick = () => setSourceMode(!sourceMode);
 $('#btnClean').onclick = saveClean;
-$('#author').addEventListener('change', e => {
-  author = e.target.value.trim() || '나';
-  e.target.value = author;
-  localStorage.setItem('glossa.author', author);
-});
+$('#author').addEventListener('change', e => setAuthor(e.target.value));
+$('#author').addEventListener('input', e => { $('#authorAvatar').textContent = initial(e.target.value || author); });
 $('#btnPrompt').onclick = async () => {
   const target = filePath || fileName;
   const p = `${target} 파일에 CriticMarkup 형식으로 코멘트를 달았어. 형식: {==대상 텍스트==}{>>@작성자: 내용<<}, 이어지는 {>>…<<}는 같은 스레드의 답글, 단독 {>>…<<}는 그 위치에 대한 코멘트.\n` +
@@ -485,6 +533,25 @@ document.addEventListener('keydown', e => {
   else if (!e.altKey && (k === '=' || k === '+')) { e.preventDefault(); zoom(1); }
   else if (!e.altKey && k === '-') { e.preventDefault(); zoom(-1); }
 });
+
+// tooltips for [data-tip]
+const tip = $('#tip');
+let tipTimer, tipFor = null;
+document.addEventListener('mouseover', e => {
+  const t = e.target.closest('[data-tip]');
+  if (t === tipFor) return;
+  tipFor = t; clearTimeout(tipTimer); tip.classList.remove('show');
+  if (!t) return;
+  tipTimer = setTimeout(() => {
+    tip.textContent = t.dataset.tip;
+    const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    const below = r.bottom + 8 + h < innerHeight;
+    tip.style.left = Math.min(innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2)) + 'px';
+    tip.style.top = (below ? r.bottom + 8 : r.top - h - 8) + 'px';
+    tip.classList.add('show');
+  }, 450);
+});
+document.addEventListener('mousedown', () => { clearTimeout(tipTimer); tip.classList.remove('show'); });
 
 let toastTimer;
 function toast(msg) {
