@@ -137,7 +137,7 @@ function switchTo(tab) {
   $('#banner').hidden = !cur.externalPending;
   refresh();
   updateFormatBar();
-  scroller.scrollTop = cur.scrollTop;
+  scroller.scrollTo({ top: cur.scrollTop, behavior: 'instant' });
   rememberSession();
   trimLiveTabs();
 }
@@ -197,12 +197,26 @@ tabsEl.addEventListener('click', e => {
 });
 tabsEl.addEventListener('dblclick', e => { if (e.target === tabsEl) switchTo(newTab()); });
 
-function rememberSession() {
-  localStorage.setItem('glossa.session', JSON.stringify({
-    files: tabs.filter(t => t.filePath).map(t => t.filePath),
+// The open files, the one on screen and where each was scrolled to, so the next start
+// can bring them back. Nothing is written until the last session has been restored.
+let sessionReady = false, sessionTimer;
+function writeSession() {
+  clearTimeout(sessionTimer);
+  if (!sessionReady) return Promise.resolve();
+  if (cur) cur.scrollTop = scroller.scrollTop;
+  const open = tabs.filter(t => t.filePath);
+  return sys.saveSession({
+    files: open.map(t => t.filePath),
     active: cur && cur.filePath,
-  }));
+    scroll: Object.fromEntries(open.filter(t => t.scrollTop > 0).map(t => [t.filePath, Math.round(t.scrollTop)])),
+  });
 }
+function rememberSession() {
+  if (!sessionReady) return;
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(writeSession, 300);
+}
+scroller.addEventListener('scroll', rememberSession, { passive: true });
 
 // ---------- file ----------
 function currentMarkdown(tab = cur) {
@@ -907,28 +921,36 @@ function toast(msg) {
 // ---------- startup ----------
 sys.onFileDrop(async paths => { for (const p of paths) await openPath(p); });
 sys.onCloseRequested({
-  sync: () => tabs.some(t => t.dirty),
+  sync: () => { writeSession(); return tabs.some(t => t.dirty); },
   async: async () => {
+    await writeSession();
     const n = tabs.filter(t => t.dirty).length;
     return n > 0 && !(await sys.ask(`저장하지 않은 문서가 ${n}개 있습니다. 저장하지 않고 닫을까요?`, '닫기', '취소'));
   },
 });
 applyOutline();
-// read the last session before the first tab is created: creating it rewrites the record
-let session = {};
-try { session = JSON.parse(localStorage.getItem('glossa.session') || '{}'); } catch {}
 switchTo(newTab());
 (async () => {
   const first = await sys.initialFile();
+  const session = await sys.loadSession();
+  const scroll = session.scroll || {};
   // restore last session: every file is read, but only the tab on screen gets an editor
   const start = cur;
-  for (const p of session.files || []) await openPath(p, { quiet: true, background: true });
+  try {
+  for (const p of session.files || []) {
+    const t = await openPath(p, { quiet: true, background: true });
+    if (t && scroll[p]) t.scrollTop = scroll[p];
+  }
   if (first) await openPath(first);
   else {
     const t = tabs.find(x => x.filePath === session.active) || tabs[tabs.length - 1];
     if (t !== start) switchTo(t);
   }
-  if (cur !== start && tabs.includes(start) && isBlank(start)) closeTab(start);
+  if (cur !== start && tabs.includes(start) && isBlank(start)) await closeTab(start);
+  } finally {
+    sessionReady = true;
+    rememberSession();
+  }
 })();
 
 // hooks for automated tests

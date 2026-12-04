@@ -152,17 +152,31 @@ await p.keyboard.press('Control+s');
 await p.waitForTimeout(200);
 check('woken tab saves correctly', await p.evaluate(() => __fakeFS['/t/s1.md'].content.includes('본문 1 고친입니다.')));
 
-// 12. restarting restores the session: tabs in order, only the active one gets an editor
-const fsNow = await p.evaluate(() => __fakeFS);
-await p.evaluate(() => localStorage.setItem('glossa.session', JSON.stringify({ files: ['/t/s1.md', '/t/s2.md', '/t/s3.md', '/t/s4.md'], active: '/t/s3.md' })));
-const p2 = p;
-await p2.addInitScript(f => { window.__fakeFS = f; }, fsNow);
-await p2.reload();
-await p2.waitForFunction(() => window.__glossa && __glossa.tabs.length === 4 && __glossa.cur.fileName === 's3.md', null, { timeout: 5000 }).catch(() => {});
-const rs = await p2.evaluate(() => ({ names: __glossa.tabs.map(t => t.fileName), cur: __glossa.cur.fileName, live: __glossa.tabs.filter(t => t.editor).map(t => t.fileName), counts: [...document.querySelectorAll('.tab .tab-count')].map(c => c.textContent) }));
-check('session restored in order, blank start tab dropped', rs.names.join() === 's1.md,s2.md,s3.md,s4.md' && rs.cur === 's3.md', JSON.stringify(rs));
+// 12. restarting restores the session: tabs in order, scroll positions, only the active one gets an editor
+const fsNow = await p.evaluate(() => {
+  const long = '# 긴 문서\n\n' + Array.from({ length: 80 }, (_, i) => `${i + 1}번째 문단입니다. 내용을 채우는 문장입니다.`).join('\n\n') + '\n';
+  __fakeFS['/t/s3.md'] = { content: long.replace('# 긴 문서', '# 문서 3\n\n{==표시 3==}{>>@나: 메모 3<<}'), mtime: 1 };
+  return __fakeFS;
+});
+const session = { files: ['/t/s1.md', '/t/s2.md', '/t/s3.md', '/t/s4.md', '/t/gone.md'], active: '/t/s3.md', scroll: { '/t/s3.md': 900 } };
+await p.addInitScript(([f, sess]) => {
+  window.__fakeFS = f;
+  if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('glossa.session', JSON.stringify(sess)); }
+}, [fsNow, session]);
+await p.reload();
+await p.waitForFunction(() => window.__glossa && __glossa.tabs.length === 4 && __glossa.cur.fileName === 's3.md', null, { timeout: 5000 }).catch(() => {});
+await p.waitForTimeout(500);
+const rs = await p.evaluate(() => ({ names: __glossa.tabs.map(t => t.fileName), cur: __glossa.cur.fileName, live: __glossa.tabs.filter(t => t.editor).map(t => t.fileName), counts: [...document.querySelectorAll('.tab .tab-count')].map(c => c.textContent), top: document.querySelector('#scroller').scrollTop }));
+check('session restored in order, missing file skipped, blank start tab dropped', rs.names.join() === 's1.md,s2.md,s3.md,s4.md' && rs.cur === 's3.md', JSON.stringify(rs));
 check('restore builds only the active editor', rs.live.join() === 's3.md', JSON.stringify(rs.live));
 check('restored tabs show memo counts', rs.counts.join() === '1,1,1,1', JSON.stringify(rs.counts));
+check('scroll position restored', Math.abs(rs.top - 900) < 2, rs.top);
+
+// 13. the record follows changes: switch tab and scroll, then read it back
+await p.click('.tab:nth-of-type(1)');
+await p.waitForTimeout(500);
+const rec = await p.evaluate(() => JSON.parse(localStorage.getItem('glossa.session')));
+check('session record follows tab switches', rec.active === '/t/s1.md' && rec.files.length === 4 && rec.scroll['/t/s3.md'] === 900, JSON.stringify(rec));
 
 console.log('errors', errs);
 if (errs.length) process.exitCode = 1;

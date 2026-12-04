@@ -49,6 +49,19 @@ export async function initialFile() {
   if (!isDesktop) return null;
   return (await tauri()).core.invoke('initial_file');
 }
+// Open tabs from the last run. Desktop: a JSON file in the app's config folder
+// (older versions kept it in localStorage, which is still read once as a fallback).
+export async function loadSession() {
+  let text = '';
+  if (isDesktop) { try { text = await (await tauri()).core.invoke('load_session'); } catch {} }
+  if (!text) text = localStorage.getItem('glossa.session') || '';
+  try { return JSON.parse(text) || {}; } catch { return {}; }
+}
+export async function saveSession(data) {
+  const text = JSON.stringify(data);
+  if (!isDesktop) { localStorage.setItem('glossa.session', text); return; }
+  try { await (await tauri()).core.invoke('save_session', { data: text }); } catch {}
+}
 export async function setTitle(title) {
   document.title = title;
   if (isDesktop) (await tauri()).win.setTitle(title).catch(() => {});
