@@ -1,0 +1,36 @@
+name: diag-windows
+
+# Launches released portable builds on a Windows runner, records their windows and a
+# screenshot, and publishes the findings as a pre-release named diag-<run id>.
+on:
+  push:
+    branches: [diag]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download portable builds
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          New-Item -ItemType Directory -Force bin, diag | Out-Null
+          foreach ($v in '0.4.0', '0.5.0', '0.6.0') {
+            gh release download "v$v" -R $env:GITHUB_REPOSITORY -p "Glossa_${v}_portable.exe" -D bin
+          }
+          Get-ChildItem bin | Format-Table Name, Length | Out-String | Set-Content diag/bins.txt
+      - name: Launch and inspect
+        shell: pwsh
+        run: ./scripts/diag-windows.ps1
+      - name: Publish findings
+        if: always()
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release create "diag-${{ github.run_id }}" (Get-ChildItem diag/* | ForEach-Object FullName) `
+            --prerelease --title "diag ${{ github.run_id }}" --notes "Windows launch diagnostics" `
+            --target "${{ github.sha }}" -R $env:GITHUB_REPOSITORY
