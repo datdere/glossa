@@ -122,6 +122,48 @@ check('Ctrl+wheel down zooms out', (await p.$eval('#zoomVal', e => +e.textConten
 const geo = await p.evaluate(() => ({ band: document.querySelector('#top').getBoundingClientRect().bottom, scroller: document.querySelector('#scroller').getBoundingClientRect().top }));
 check('scroll area starts below the top band', geo.scroller >= geo.band - 0.5, JSON.stringify(geo));
 
+// 11. only the 3 most recent tabs keep a live editor; older ones sleep and wake intact
+await p.setViewportSize({ width: 1440, height: 900 });
+await p.evaluate(() => { for (let i = 1; i <= 5; i++) __fakeFS[`/t/s${i}.md`] = { content: `# 문서 ${i}\n\n본문 ${i}입니다. {==표시 ${i}==}{>>@나: 메모 ${i}<<}\n`, mtime: 1 }; });
+await p.evaluate(async () => { await __glossa.openPath('/t/s1.md'); });
+// unsaved edit + new memo in s1, then move on to four other files
+await p.evaluate(() => {
+  const ed = __glossa.editor; let at = -1;
+  ed.state.doc.descendants((n, pos) => { if (at < 0 && n.isText && n.text.includes('본문 1')) at = pos + n.text.indexOf('본문 1') + 4; });
+  ed.chain().focus().setTextSelection(at).insertContent(' 고친').run();
+});
+await p.evaluate(async () => { for (let i = 2; i <= 5; i++) await __glossa.openPath(`/t/s${i}.md`); });
+await p.waitForTimeout(150);
+let sl = await p.evaluate(() => ({ live: __glossa.tabs.filter(t => t.editor).length, n: __glossa.tabs.length, s1: (t => ({ asleep: !t.editor, dirty: t.dirty }))(__glossa.tabs.find(t => t.fileName === 's1.md')) }));
+check('only 3 live editors', sl.live === 3 && sl.n === 6, JSON.stringify(sl));
+check('old tab sleeps but stays unsaved', sl.s1.asleep && sl.s1.dirty, JSON.stringify(sl.s1));
+const tabCounts = await p.$$eval('.tab', ts => ts.map(t => t.querySelector('.tab-count')?.textContent || ''));
+check('sleeping tabs still show memo counts', tabCounts.slice(2).every(c => c === '1'), tabCounts.join());
+// external change to a sleeping, saved tab
+await p.evaluate(() => { __fakeFS['/t/s2.md'] = { content: '# 문서 2\n\nClaude가 바꿈 {>>@Claude: 끝<<}\n', mtime: 9 }; });
+await p.waitForTimeout(1900);
+check('sleeping tab reloads and sleeps again', await p.evaluate(() => { const t = __glossa.tabs.find(t => t.fileName === 's2.md'); return !t.editor && t.md.includes('Claude가 바꿈'); }));
+await p.evaluate(() => __glossa.switchTo(__glossa.tabs.find(t => t.fileName === 's1.md')));
+await p.waitForTimeout(200);
+const woke = await p.evaluate(() => ({ md: __glossa.currentMarkdown(), dirty: __glossa.dirty, cards: document.querySelectorAll('#margin .card').length, live: __glossa.tabs.filter(t => t.editor).length }));
+check('woken tab has its edit and memo', woke.md.includes('본문 1 고친입니다.') && woke.md.includes('{==표시 1==}{>>@나: 메모 1<<}') && woke.cards === 1, woke.md);
+check('woken tab is still unsaved, live count stays 3', woke.dirty && woke.live === 3, JSON.stringify(woke));
+await p.keyboard.press('Control+s');
+await p.waitForTimeout(200);
+check('woken tab saves correctly', await p.evaluate(() => __fakeFS['/t/s1.md'].content.includes('본문 1 고친입니다.')));
+
+// 12. restarting restores the session: tabs in order, only the active one gets an editor
+const fsNow = await p.evaluate(() => __fakeFS);
+await p.evaluate(() => localStorage.setItem('glossa.session', JSON.stringify({ files: ['/t/s1.md', '/t/s2.md', '/t/s3.md', '/t/s4.md'], active: '/t/s3.md' })));
+const p2 = p;
+await p2.addInitScript(f => { window.__fakeFS = f; }, fsNow);
+await p2.reload();
+await p2.waitForFunction(() => window.__glossa && __glossa.tabs.length === 4 && __glossa.cur.fileName === 's3.md', null, { timeout: 5000 }).catch(() => {});
+const rs = await p2.evaluate(() => ({ names: __glossa.tabs.map(t => t.fileName), cur: __glossa.cur.fileName, live: __glossa.tabs.filter(t => t.editor).map(t => t.fileName), counts: [...document.querySelectorAll('.tab .tab-count')].map(c => c.textContent) }));
+check('session restored in order, blank start tab dropped', rs.names.join() === 's1.md,s2.md,s3.md,s4.md' && rs.cur === 's3.md', JSON.stringify(rs));
+check('restore builds only the active editor', rs.live.join() === 's3.md', JSON.stringify(rs.live));
+check('restored tabs show memo counts', rs.counts.join() === '1,1,1,1', JSON.stringify(rs.counts));
+
 console.log('errors', errs);
 if (errs.length) process.exitCode = 1;
 await b.close(); await server.close();

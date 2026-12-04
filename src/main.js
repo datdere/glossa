@@ -7,9 +7,11 @@ import { Comment, CommentPin, KeepAnchors, threads, newCid, collectAnchors, anch
 import { docToMarkdown, stripComments } from './markdown.js';
 import * as sys from './platform.js';
 import { icons } from './icons.js';
-import 'pretendard/dist/web/variable/pretendardvariable.css';
-import '@fontsource/instrument-serif/400.css';
-import '@fontsource/instrument-serif/400-italic.css';
+// Pretendard split into ~90 small pieces by Unicode range: only the pieces whose
+// characters are on screen get loaded, instead of one 2 MB file.
+import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+// Instrument Serif is only used for the italic Latin wordmark
+import '@fontsource/instrument-serif/latin-400-italic.css';
 
 const $ = s => document.querySelector(s);
 const margin = $('#margin'), source = $('#source'), scroller = $('#scroller');
@@ -77,7 +79,7 @@ function buildEditor(tab, markdown) {
 }
 
 // ---------- tabs ----------
-function newTab() {
+function newTab({ asleep = false } = {}) {
   const tab = {
     id: ++tabSeq, editor: null, el: el('div', 'tab-editor'), filePath: null, fileName: '새 문서.md', lastMtime: 0,
     dirty: false, eol: '\n', bom: '', trailingNL: true, activeCid: null, externalPending: false, scrollTop: 0,
@@ -85,10 +87,37 @@ function newTab() {
   tab.el.hidden = true;
   editorHost.appendChild(tab.el);
   tabs.push(tab);
-  buildEditor(tab, '');
+  if (asleep) tab.md = ''; else buildEditor(tab, '');
   return tab;
 }
-const isBlank = t => t && !t.filePath && !t.dirty && t.editor.isEmpty;
+const isBlank = t => t && !t.filePath && !t.dirty && (t.editor ? t.editor.isEmpty : !t.md.trim());
+
+// Only the most recently used tabs keep a live editor. Older ones are put to sleep:
+// their document is kept as Markdown text (memos included) and rebuilt when opened again.
+// A sleeping tab loses its undo history, nothing else.
+const LIVE_TABS = 3;
+let useSeq = 0;
+const memoCount = t => t.editor ? collectAnchors(t.editor.state.doc).size : (t.memoCount || 0);
+// memo count of a file that has not been opened in an editor yet (a run of {>>…<<} is one thread)
+const countThreads = md => (md.match(/(?:\{>>[\s\S]*?<<\})+/g) || []).length;
+function sleepTab(t) {
+  if (!t.editor || t === cur) return;
+  t.md = docToMarkdown(t.editor);
+  t.memoCount = collectAnchors(t.editor.state.doc).size;
+  forgetThreads(t);
+  t.editor.destroy();
+  t.editor = null;
+  t.el.innerHTML = '';
+}
+function wakeTab(t) {
+  if (t.editor) return;
+  const md = t.md;
+  t.md = null;
+  buildEditor(t, md);
+}
+function trimLiveTabs() {
+  tabs.filter(t => t.editor && t !== cur).sort((a, b) => b.used - a.used).slice(LIVE_TABS - 1).forEach(sleepTab);
+}
 
 function switchTo(tab) {
   if (!tab || tab === cur) { renderTabs(); return; }
@@ -98,6 +127,8 @@ function switchTo(tab) {
     cur.el.hidden = true;
   }
   cur = tab;
+  cur.used = ++useSeq;
+  wakeTab(cur);
   cur.el.hidden = false;
   cardsKey = '';
   hideBubble();
@@ -108,6 +139,7 @@ function switchTo(tab) {
   updateFormatBar();
   scroller.scrollTop = cur.scrollTop;
   rememberSession();
+  trimLiveTabs();
 }
 
 async function closeTab(tab) {
@@ -119,7 +151,7 @@ async function closeTab(tab) {
   const i = tabs.indexOf(tab);
   if (tab === cur && sourceMode) setSourceMode(false, true);
   forgetThreads(tab);
-  tab.editor.destroy();
+  if (tab.editor) tab.editor.destroy();
   tab.el.remove();
   tabs.splice(i, 1);
   if (tab === cur) {
@@ -139,7 +171,7 @@ function renderTabs() {
     b.setAttribute('aria-selected', t === cur);
     if (t.filePath) b.dataset.tip = t.filePath;
     const n = el('span', 'tab-name'); n.textContent = t.fileName.replace(/\.(md|markdown)$/i, '');
-    const count = t.editor ? collectAnchors(t.editor.state.doc).size : 0;
+    const count = memoCount(t);
     b.append(el('i', 'tab-ic', icon('document-text-linear')), n);
     if (count) { const c = el('span', 'tab-count'); c.textContent = count; b.appendChild(c); }
     b.append(el('span', 'tab-dot'), el('button', 'tab-x', icon('close-linear')));
@@ -174,7 +206,8 @@ function rememberSession() {
 
 // ---------- file ----------
 function currentMarkdown(tab = cur) {
-  return tab === cur && sourceMode ? source.value : docToMarkdown(tab.editor);
+  if (tab === cur && sourceMode) return source.value;
+  return tab.editor ? docToMarkdown(tab.editor) : tab.md;
 }
 function toDisk(tab, md) {
   md = md.replace(/\s+$/, '') + (tab.trailingNL ? '\n' : '');
@@ -187,20 +220,23 @@ function loadInto(tab, raw) {
   raw = raw.replace(/\r\n?/g, '\n');
   tab.trailingNL = raw === '' || /\n$/.test(raw);
   if (tab === cur && sourceMode) setSourceMode(false, true);
-  buildEditor(tab, raw);
+  if (tab.editor || tab === cur) buildEditor(tab, raw);
+  else { tab.md = raw; tab.memoCount = countThreads(raw); } // a sleeping tab only keeps the text
   setDirty(tab, false);
 }
 // Opens a file in its own tab (or focuses the tab that already has it).
-async function openPath(path, { quiet = false } = {}) {
+// With background, the tab is added asleep (text only) and the current tab stays on screen.
+async function openPath(path, { quiet = false, background = false } = {}) {
   const open = tabs.find(t => t.filePath === path);
-  if (open) { switchTo(open); return open; }
+  if (open) { if (!background) switchTo(open); return open; }
   try {
     const raw = await sys.readText(path);
     const m = await sys.fileMtime(path);
-    const tab = isBlank(cur) ? cur : newTab();
+    const tab = background ? newTab({ asleep: true }) : isBlank(cur) ? cur : newTab();
     tab.filePath = path; tab.fileName = sys.baseName(path); tab.lastMtime = m; tab.scrollTop = 0;
     loadInto(tab, raw);
-    if (tab === cur) { scroller.scrollTop = 0; renderTabs(); refresh(); } else switchTo(tab);
+    if (background) renderTabs();
+    else if (tab === cur) { scroller.scrollTop = 0; renderTabs(); refresh(); } else switchTo(tab);
     rememberSession();
     return tab;
   } catch (err) {
@@ -216,6 +252,7 @@ async function reloadTab(tab) {
     const keep = tab === cur ? scroller.scrollTop : tab.scrollTop;
     loadInto(tab, raw);
     if (tab === cur) { $('#banner').hidden = true; scroller.scrollTop = keep; } else tab.scrollTop = keep;
+    trimLiveTabs();
     renderTabs();
   } catch (err) { sys.alertBox('파일을 다시 불러오지 못했습니다: ' + (err.message || err)); }
 }
@@ -240,7 +277,7 @@ async function save(as = false, tab = cur) {
     if (tab === cur) $('#banner').hidden = true;
     setDirty(tab, false);
     rememberSession();
-    toast('저장했습니다 · 메모 ' + collectAnchors(tab.editor.state.doc).size + '개');
+    toast('저장했습니다 · 메모 ' + memoCount(tab) + '개');
     return true;
   } catch (err) {
     sys.alertBox('저장하지 못했습니다: ' + (err.message || err));
@@ -266,7 +303,7 @@ setInterval(async () => {
     if (m === tab.lastMtime || !tabs.includes(tab)) continue;
     if (!tab.dirty) {
       await reloadTab(tab);
-      toast(`'${tab.fileName}'이(가) 바뀌어 다시 불러왔습니다 · 메모 ${collectAnchors(tab.editor.state.doc).size}개`);
+      toast(`'${tab.fileName}'이(가) 바뀌어 다시 불러왔습니다 · 메모 ${memoCount(tab)}개`);
     } else {
       tab.externalPending = true;
       if (tab === cur) $('#banner').hidden = false;
@@ -877,14 +914,21 @@ sys.onCloseRequested({
   },
 });
 applyOutline();
+// read the last session before the first tab is created: creating it rewrites the record
+let session = {};
+try { session = JSON.parse(localStorage.getItem('glossa.session') || '{}'); } catch {}
 switchTo(newTab());
 (async () => {
   const first = await sys.initialFile();
-  let session = {};
-  try { session = JSON.parse(localStorage.getItem('glossa.session') || '{}'); } catch {}
-  for (const p of session.files || []) await openPath(p, { quiet: true });
+  // restore last session: every file is read, but only the tab on screen gets an editor
+  const start = cur;
+  for (const p of session.files || []) await openPath(p, { quiet: true, background: true });
   if (first) await openPath(first);
-  else if (session.active) { const t = tabs.find(x => x.filePath === session.active); if (t) switchTo(t); }
+  else {
+    const t = tabs.find(x => x.filePath === session.active) || tabs[tabs.length - 1];
+    if (t !== start) switchTo(t);
+  }
+  if (cur !== start && tabs.includes(start) && isBlank(start)) closeTab(start);
 })();
 
 // hooks for automated tests
