@@ -6,7 +6,8 @@ import { createServer } from 'vite';
 const server = await createServer({ root: process.cwd(), server: { port: 5203 }, logLevel: 'error' });
 await server.listen();
 const b = await chromium.launch();
-const p = await b.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+const p = await ctx.newPage();
 const errs = []; p.on('pageerror', e => errs.push(e.message));
 await p.goto('http://localhost:5203/');
 await p.waitForFunction(() => window.__glossa && window.__glossa.editor);
@@ -24,5 +25,16 @@ await p.waitForTimeout(3200); // toast gone
 await p.hover('.ProseMirror .gl-ins');
 await p.waitForTimeout(400);
 await p.screenshot({ path: 'docs/compare.png' });
+
+// the same document in a second window, opened at another section
+await p.mouse.move(5, 500);
+const [pop] = await Promise.all([p.context().waitForEvent('page'), p.evaluate(() => { __glossa.openWindow(); })]);
+await pop.setViewportSize({ width: 1280, height: 800 });
+await pop.waitForSelector('.ProseMirror');
+await pop.evaluate(() => document.fonts.ready);
+await pop.waitForTimeout(500);
+await pop.click('.ol-item >> nth=3');
+await pop.waitForTimeout(900);
+await pop.screenshot({ path: 'docs/sidewindow.png' });
 console.log('errors', errs);
 await b.close(); await server.close();
