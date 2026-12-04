@@ -1,13 +1,13 @@
 {
   "name": "glossa",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "tauri": "tauri",
-    "test": "node tests/browser-test.mjs && node tests/interaction-test.mjs && node tests/tabs-test.mjs",
+    "test": "node tests/browser-test.mjs && node tests/interaction-test.mjs && node tests/tabs-test.mjs && node tests/outline-test.mjs",
     "app": "tauri dev",
     "app:build": "tauri build"
   },

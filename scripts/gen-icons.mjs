@@ -11,7 +11,7 @@ const names = [
   'code-2-linear', 'quote-linear', 'minus-linear', 'undo-left-round-linear', 'undo-right-round-linear',
   'check-circle-linear', 'trash-bin-minimalistic-linear', 'danger-triangle-linear', 'stars-minimalistic-linear',
   'arrow-right-linear', 'document-add-linear', 'add-circle-linear', 'minus-circle-linear', 'reply-linear',
-  'refresh-linear', 'pen-linear', 'close-linear', 'add-linear', 'document-text-linear',
+  'refresh-linear', 'pen-linear', 'close-linear', 'add-linear', 'document-text-linear', 'list-linear',
 ];
 const out = {};
 for (const n of names) {

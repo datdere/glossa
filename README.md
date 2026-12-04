@@ -8,6 +8,7 @@ Claude가 쓴 Markdown 초안에 Word처럼 **여백 메모**를 달고, Claude 
 
 - 사람이 보는 화면(제목·목록·표가 서식대로 보이는 화면)에서 바로 고칩니다.
 - 문장을 마우스로 드래그하면 바로 위에 **메모 추가** 버튼이 뜹니다. 누르면 오른쪽 여백에 메모가 붙고, 메모에는 답글을 이어 달 수 있습니다.
+- 왼쪽 **목차**에서 제목을 누르면 그 위치로 이동합니다. 지금 읽는 절이 표시되고, 절마다 달린 메모 수도 보입니다.
 - 여러 파일을 **탭**으로 열어 두고 오가며 작업할 수 있습니다. 탭마다 메모와 저장 상태가 따로 관리됩니다.
 - 메모는 MD 파일 안에 [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit) 형식으로 저장됩니다. 그래서 Claude Code가 파일만 읽어도 메모가 어느 문장에 달렸는지 압니다.
 - Claude가 파일을 고치면 Glossa가 자동으로 다시 불러옵니다.
@@ -71,6 +72,7 @@ Claude가 쓴 Markdown 초안에 Word처럼 **여백 메모**를 달고, Claude 
 | `Ctrl+Alt+M` / `Ctrl+Shift+M` | 메모 추가 (macOS는 `Cmd`) |
 | `Ctrl+S` / `Ctrl+Shift+S` | 저장 / 다른 이름으로 저장 |
 | `Ctrl+O` | 열기 (여러 파일 선택 가능) |
+| `Ctrl+\` | 목차 보이기 / 숨기기 |
 | `Ctrl+T` / `Ctrl+W` | 새 빈 탭 / 탭 닫기 (탭 가운데 클릭으로도 닫힘) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 다음 탭 / 이전 탭 |
 | `Ctrl+1`~`Ctrl+9` | 해당 순서의 탭으로 이동 (`9`는 마지막 탭) |

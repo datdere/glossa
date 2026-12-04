@@ -114,6 +114,28 @@ i[data-icon]{display:inline-flex;font-size:18px;line-height:0}
 #paper{position:relative;max-width:860px;margin:0 auto;background:var(--paper);border-radius:20px;min-height:calc(100dvh - 160px);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 0 0 1px var(--hair),var(--shadow-md)}
 #margin{position:relative;width:316px;flex:none;min-height:200px}
+
+/* ---------- outline (table of contents) ---------- */
+#outline{display:none;position:sticky;top:24px;width:232px;flex:none;max-height:calc(100dvh - var(--top-h,96px) - 48px);overflow:auto;
+  padding:6px 4px 24px 0;scrollbar-width:thin;scrollbar-color:var(--hair-2) transparent}
+body.outline-on #outline{display:block}
+body.outline-on #page{max-width:1580px}
+body.welcome #outline{display:none!important}
+.ol-head{display:flex;align-items:center;justify-content:space-between;padding:0 0 10px 12px;margin-bottom:6px;border-bottom:1px solid var(--hair)}
+.ol-head span{font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--muted)}
+#outlineList{display:flex;flex-direction:column;gap:1px}
+.ol-item{position:relative;display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:5px 8px 5px calc(12px + var(--lv,0) * 14px);border:0;border-radius:10px;
+  background:none;text-align:left;color:var(--muted);font-size:13px;line-height:1.4;transition:background .3s var(--spring),color .3s var(--spring)}
+.ol-item[data-lv0]{font-weight:600;color:var(--ink-2)}
+.ol-item:hover{background:rgba(41,30,18,.05);color:var(--ink)}
+.ol-item::before{content:"";position:absolute;left:2px;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--accent);opacity:0;transform:scaleY(.4);transition:opacity .3s var(--spring),transform .4s var(--spring)}
+.ol-item.on{color:var(--ink);background:var(--paper);box-shadow:0 0 0 1px var(--hair),var(--shadow-sm)}
+.ol-item.on::before{opacity:1;transform:none}
+.ol-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:keep-all}
+.ol-count{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--mark);color:#6b4416;font-size:10.5px;font-weight:700;display:grid;place-items:center;font-variant-numeric:tabular-nums}
+.outline-empty{margin:8px 12px;color:var(--faint);font-size:12.5px;line-height:1.6}
+.outline-empty b{color:var(--muted);font-weight:600}
+
 body.source #margin{visibility:hidden}
 
 /* ---------- document typography ---------- */
@@ -231,6 +253,13 @@ body.dragging #dropHint{display:grid}
 @keyframes rise{from{opacity:0;transform:translateY(14px);filter:blur(4px)}to{opacity:1;transform:none;filter:none}}
 @keyframes pop{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:scale(1)}}
 
+/* narrow windows: the outline floats over the page when opened */
+@media (max-width:1240px){
+  body.outline-on #outline{display:none}
+  body.outline-peek #outline{display:block;position:fixed;z-index:35;left:12px;top:calc(var(--top-h,96px) + 12px);width:280px;max-height:calc(100dvh - var(--top-h,96px) - 36px);
+    padding:12px 8px 16px;border-radius:20px;background:var(--paper);box-shadow:0 0 0 1px var(--hair),var(--shadow-lg);animation:rise .4s var(--spring)}
+  body.outline-on #page{max-width:1260px}
+}
 @media (max-width:1100px){
   #bar .wordmark{display:none}
   .author input{display:none}

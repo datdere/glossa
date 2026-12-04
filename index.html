@@ -13,6 +13,8 @@
 <div id="bar" role="toolbar" aria-label="도구 모음">
   <div class="group file">
     <span class="wordmark">Glossa</span>
+    <button class="ib" id="btnOutline" data-tip="목차 · Ctrl+\"><i data-icon="list-linear"></i></button>
+    <span class="rule"></span>
     <button class="ib" id="btnOpen" data-tip="열기 · Ctrl+O"><i data-icon="folder-open-linear"></i></button>
     <button class="ib" id="btnSave" data-tip="저장 · Ctrl+S"><i data-icon="diskette-linear"></i></button>
     <button class="ib" id="btnSaveAs" data-tip="다른 이름으로 저장 · Ctrl+Shift+S"><i data-icon="file-download-linear"></i></button>
@@ -69,6 +71,10 @@
 
 <main id="scroller">
   <div id="page">
+    <aside id="outline" aria-label="목차">
+      <div class="ol-head"><span>목차</span><button class="ib sm" id="outlineClose" data-tip="목차 닫기 · Ctrl+\"><i data-icon="close-linear"></i></button></div>
+      <nav id="outlineList"></nav>
+    </aside>
     <div class="shell">
       <article id="paper">
         <div id="editor"></div>

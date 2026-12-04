@@ -147,7 +147,11 @@ function renderTabs() {
     tabsEl.insertBefore(b, add);
   }
   const on = tabsEl.querySelector('.tab.on');
-  if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (on) {
+    const r = on.getBoundingClientRect(), br = tabsEl.getBoundingClientRect();
+    if (r.left < br.left) tabsEl.scrollLeft -= br.left - r.left + 8;
+    else if (r.right > br.right) tabsEl.scrollLeft += r.right - br.right + 8;
+  }
 }
 tabsEl.addEventListener('mousedown', e => {
   const t = e.target.closest('.tab');
@@ -317,6 +321,7 @@ function setSourceMode(on, silent = false) {
   document.body.classList.toggle('source', on);
   $('#btnSource').classList.toggle('on', on);
   hideBubble();
+  scheduleOutline();
   if (on) source.focus(); else scheduleLayout();
 }
 source.addEventListener('input', () => setDirty(cur, true));
@@ -393,6 +398,7 @@ function refresh() {
   $('#count').textContent = list.length;
   updateWelcome();
   scheduleLayout();
+  scheduleOutline();
 }
 function layoutCards() {
   if (!cur || sourceMode) return;
@@ -625,6 +631,122 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 bubble.querySelector('.bubble-key').textContent = isMac ? '⌘⌥M' : 'Ctrl+Alt+M';
 bubble.addEventListener('click', () => addComment());
 
+// ---------- outline (table of contents) ----------
+const outlineList = $('#outlineList');
+const narrowMQ = matchMedia('(max-width:1240px)');
+let outlineOn = localStorage.getItem('glossa.outline') !== '0';
+let outlineHs = [], outlineKey = '', outlineIdx = -1;
+function setTopHeight() { document.documentElement.style.setProperty('--top-h', $('#top').offsetHeight + 'px'); }
+function applyOutline() {
+  document.body.classList.toggle('outline-on', outlineOn);
+  const shown = narrowMQ.matches ? document.body.classList.contains('outline-peek') : outlineOn;
+  $('#btnOutline').classList.toggle('on', shown);
+  setTopHeight();
+  scheduleLayout();
+  scheduleOutline();
+}
+function toggleOutline(force) {
+  if (narrowMQ.matches) document.body.classList.toggle('outline-peek', force);
+  else { outlineOn = force ?? !outlineOn; localStorage.setItem('glossa.outline', outlineOn ? '1' : '0'); }
+  applyOutline();
+}
+narrowMQ.addEventListener('change', () => { document.body.classList.remove('outline-peek'); applyOutline(); });
+$('#btnOutline').onclick = () => toggleOutline();
+$('#outlineClose').onclick = () => toggleOutline(false);
+
+function headingsOf(doc) {
+  const hs = [];
+  doc.descendants((n, pos) => {
+    if (n.type.name === 'heading') hs.push({ pos, level: n.attrs.level, text: n.textContent.replace(/\s+/g, ' ').trim() });
+    return !n.isTextblock;
+  });
+  return hs;
+}
+let outlineQueued = false;
+function scheduleOutline() {
+  if (outlineQueued) return;
+  outlineQueued = true;
+  requestAnimationFrame(() => { outlineQueued = false; renderOutline(); });
+}
+function renderOutline() {
+  if (!cur) return;
+  const doc = cur.editor.state.doc;
+  const hs = headingsOf(doc);
+  // memos per section: a memo belongs to the last heading above it
+  const counts = hs.map(() => 0);
+  for (const [cid, a] of collectAnchors(doc)) {
+    if (!threads.has(cid)) continue;
+    const at = anchorPos(a);
+    let i = -1;
+    while (i + 1 < hs.length && hs[i + 1].pos <= at) i++;
+    if (i >= 0) counts[i]++;
+  }
+  outlineHs = hs;
+  const key = cur.id + '|' + sourceMode + '|' + hs.map((h, i) => h.level + h.text + ':' + counts[i]).join('\n');
+  if (key !== outlineKey) {
+    outlineKey = key;
+    outlineIdx = -1;
+    outlineList.innerHTML = '';
+    if (sourceMode) outlineList.appendChild(el('p', 'outline-empty', '원문 보기에서는 목차를 쓸 수 없습니다.'));
+    else if (!hs.length) outlineList.appendChild(el('p', 'outline-empty', '제목이 없는 문서입니다.<br>문단 형식을 <b>제목</b>으로 바꾸면 여기에 나타납니다.'));
+    else {
+      const min = Math.min(...hs.map(h => h.level));
+      hs.forEach((h, i) => {
+        const b = el('button', 'ol-item');
+        b.dataset.i = i;
+        b.style.setProperty('--lv', Math.min(h.level - min, 4));
+        b.toggleAttribute('data-lv0', h.level === min);
+        b.title = h.text;
+        const t = el('span', 'ol-text'); t.textContent = h.text || '(빈 제목)';
+        b.appendChild(t);
+        if (counts[i]) { const c = el('span', 'ol-count'); c.textContent = counts[i]; b.appendChild(c); }
+        outlineList.appendChild(b);
+      });
+    }
+  }
+  updateOutlineActive();
+}
+// highlight the section being read: the last heading above the top of the view
+function updateOutlineActive() {
+  if (!cur || sourceMode || !outlineHs.length) return;
+  const view = cur.editor.view, sr = scroller.getBoundingClientRect();
+  const line = sr.top + Math.min(120, sr.height / 3);
+  const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
+  let idx = 0;
+  outlineHs.forEach((h, i) => {
+    const d = view.nodeDOM(h.pos);
+    if (!d) return;
+    const top = d.getBoundingClientRect().top;
+    if (top <= line || (atEnd && top < sr.bottom - 40)) idx = i;
+  });
+  if (idx === outlineIdx) return;
+  outlineIdx = idx;
+  outlineList.querySelectorAll('.ol-item').forEach(b => b.classList.toggle('on', +b.dataset.i === idx));
+  // keep the entry visible inside the outline panel only (scrollIntoView would also move the page)
+  const on = outlineList.querySelector('.ol-item.on'), box = $('#outline');
+  if (on) {
+    const r = on.getBoundingClientRect(), br = box.getBoundingClientRect();
+    if (r.top < br.top + 40) box.scrollTop -= br.top + 40 - r.top;
+    else if (r.bottom > br.bottom - 8) box.scrollTop += r.bottom - br.bottom + 8;
+  }
+}
+outlineList.addEventListener('click', e => {
+  const b = e.target.closest('.ol-item');
+  if (!b || !cur) return;
+  const h = outlineHs[+b.dataset.i];
+  const d = h && cur.editor.view.nodeDOM(h.pos);
+  if (!d) return;
+  scroller.scrollTo({ top: d.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 28, behavior: 'smooth' });
+  if (narrowMQ.matches) toggleOutline(false);
+});
+let olScrollQueued = false;
+scroller.addEventListener('scroll', () => {
+  if (olScrollQueued) return;
+  olScrollQueued = true;
+  requestAnimationFrame(() => { olScrollQueued = false; updateOutlineActive(); });
+}, { passive: true });
+window.addEventListener('resize', () => { setTopHeight(); outlineIdx = -1; updateOutlineActive(); });
+
 // ---------- formatting bar ----------
 const fmtCmds = {
   bold: c => c.toggleBold(), italic: c => c.toggleItalic(), strike: c => c.toggleStrike(), code: c => c.toggleCode(),
@@ -697,6 +819,7 @@ $('#btnPrompt').onclick = async () => {
 document.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape' && bubble.classList.contains('show')) { hideBubble(); return; }
+  if (e.key === 'Escape' && document.body.classList.contains('outline-peek')) { toggleOutline(false); return; }
   if (!mod) return;
   const k = e.key.toLowerCase();
   if (!e.altKey && k === 's') { e.preventDefault(); save(e.shiftKey); }
@@ -713,6 +836,7 @@ document.addEventListener('keydown', e => {
     switchTo(e.key === '9' ? tabs[tabs.length - 1] : tabs[+e.key - 1]);
   }
   else if ((e.altKey || e.shiftKey) && e.code === 'KeyM') { e.preventDefault(); addComment(); }
+  else if (!e.altKey && !e.shiftKey && (e.code === 'Backslash' || e.key === '\\')) { e.preventDefault(); toggleOutline(); }
   else if (!e.altKey && (k === '=' || k === '+')) { e.preventDefault(); zoom(1); }
   else if (!e.altKey && k === '-') { e.preventDefault(); zoom(-1); }
 });
@@ -752,6 +876,7 @@ sys.onCloseRequested({
     return n > 0 && !(await sys.ask(`저장하지 않은 문서가 ${n}개 있습니다. 저장하지 않고 닫을까요?`, '닫기', '취소'));
   },
 });
+applyOutline();
 switchTo(newTab());
 (async () => {
   const first = await sys.initialFile();
@@ -766,5 +891,5 @@ switchTo(newTab());
 window.__glossa = {
   get editor() { return cur.editor; }, threads, openPath, save, addComment, currentMarkdown, removeThread,
   get dirty() { return cur.dirty; }, setSourceMode, get tabs() { return tabs; }, switchTo, closeTab, newTab,
-  get cur() { return cur; },
+  get cur() { return cur; }, toggleOutline,
 };
