@@ -90,7 +90,7 @@ npm test
 - `npm run app`은 데스크톱 앱을 개발 모드로 실행합니다.
 - `npm test`는 Markdown 왕복 변환과 메모 동작을 브라우저에서 시험합니다.
 
-`v`로 시작하는 태그(예: `v0.1.1`)를 push하면 GitHub Actions가 Windows와 macOS 설치 파일을 빌드해 Releases에 올립니다.
+main 브랜치에 push하면 GitHub Actions가 Windows와 macOS 설치 파일을 빌드해 Releases에 올립니다. 릴리스 이름은 `package.json`의 버전(예: `v0.1.0`)을 따르고, 같은 버전으로 다시 push하면 그 릴리스의 파일을 새로 바꿉니다.
 
 ## 구성
 
