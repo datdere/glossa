@@ -110,6 +110,7 @@ function sleepTab(t) {
   if (!t.editor || t === cur) return;
   t.md = docToMarkdown(t.editor);
   t.memoCount = collectAnchors(t.editor.state.doc).size;
+  if (t.compare) Object.assign(t.compare, { doc: null, at: null, changes: null, schema: null }); // worked out again on waking
   forgetThreads(t);
   t.editor.destroy();
   t.editor = null;
@@ -896,6 +897,7 @@ $('#btnPrompt').onclick = async () => {
     `코멘트를 하나씩 처리하지 말고 먼저 파일과 코멘트 전체를 읽고, 문서 전체 관점에서 서로 연관된 코멘트까지 고려해서 재검토해줘.\n` +
     `- 수정 요청: 본문에 반영하고 해당 마커는 제거\n- 질문/논의: 본문은 두고 스레드 끝에 {>>@Claude: 답변<<} 추가 (수정이 필요해 보이면 제안만)\n` +
     `- 의도가 불명확: 본문은 두고 {>>@Claude: 확인 질문<<} 추가\n- 마지막 메시지가 @Claude인 스레드는 내 답을 기다리는 중이니 건드리지 마\n` +
+    `- [삭제된 부분: "…"]으로 시작하는 코멘트는 이전 판과 비교하며 이번 판에서 지워진 글에 단 것(따옴표 안이 지운 글, 코멘트 위치가 원래 자리). [바뀌기 전: "…"]은 대상 텍스트의 이전 판 글\n` +
     `- 마커 문법({== ==}, {>> <<})은 깨뜨리지 말 것\n끝나면 코멘트별 처리 결과를 표(코멘트 요약 | 분류 | 조치)로 정리해줘.`;
   try { await navigator.clipboard.writeText(p); toast('지시문을 복사했습니다. Claude Code에 붙여넣으세요'); }
   catch { toast('클립보드에 복사하지 못했습니다'); }
