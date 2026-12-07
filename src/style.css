@@ -46,6 +46,7 @@ i[data-icon]{display:inline-flex;font-size:18px;line-height:0}
 .wordmark{font-family:var(--serif);font-style:italic;font-size:24px;line-height:1;letter-spacing:-.01em;color:var(--ink);margin-right:10px;padding-bottom:2px}
 button.wordmark{border:0;background:none;padding:2px 6px 4px;margin:0 4px 0 -6px;border-radius:10px;cursor:pointer;transition:background .3s var(--spring)}
 button.wordmark:hover,button.wordmark.on{background:rgba(41,30,18,.06)}
+button.wordmark .wm-ic{display:none}
 
 /* browser-style tabs: the active tab takes the desk colour and opens into the page */
 #tabs{display:flex;align-items:flex-end;gap:2px;height:40px;padding:0 16px;max-width:1440px;margin:0 auto;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
@@ -371,7 +372,10 @@ body.sidewin #banner{background:#fef3c7}
   body.outline-on #page{max-width:1260px}
 }
 @media (max-width:1100px){
-  #bar .wordmark{display:none}
+  /* the wordmark gives way to an icon, still opening the 정보 panel (updates) */
+  #bar .wordmark .wm-text{display:none}
+  #bar .wordmark .wm-ic{display:block;font-size:20px;font-style:normal;color:var(--ink-2)}
+  #bar button.wordmark{display:inline-grid;place-items:center;flex:none;width:30px;height:30px;padding:0;margin:0 0 0 -8px;border-radius:999px}
   .author input{display:none}
   .author{padding-right:3px}
   #margin{width:280px}

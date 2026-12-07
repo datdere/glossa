@@ -120,5 +120,16 @@ st = await p.evaluate(() => ({ status: document.querySelector('#abStatus').textC
 check('failed check is reported', st.status.includes('확인하지 못했습니다') && st.toast.includes('확인하지 못했습니다'), JSON.stringify(st));
 await p.close();
 
+// 9. a narrow window: the wordmark becomes an icon, and still opens the panel
+p = await open({ version: '0.9.1', kind: 'installed', update: null });
+await p.setViewportSize({ width: 900, height: 700 });
+await sleep(300);
+st = await p.evaluate(() => { const r = document.querySelector('#btnAbout').getBoundingClientRect(), ic = document.querySelector('#btnAbout .wm-ic svg'); return { w: r.width, h: r.height, icon: !!ic && ic.getBoundingClientRect().width > 0 }; });
+check('narrow window: 정보 button shown as an icon', st.w > 20 && st.h > 20 && st.icon, JSON.stringify(st));
+await p.click('#btnAbout');
+check('narrow window: it opens the 정보 panel', await p.evaluate(() => !document.querySelector('#about').hidden));
+await sleep(800); await p.screenshot({ path: SP + '/update-panel-narrow.png' });
+await p.close();
+
 check('no page errors', errs.length === 0, errs.join(' | '));
 await b.close(); await server.close();
