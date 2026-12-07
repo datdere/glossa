@@ -39,7 +39,21 @@ jobs:
 
       - run: npm ci
 
-      - run: npx tauri build ${{ matrix.args }}
+      # With the signing key (repository secrets) the build also makes the signed update
+      # files the app's updater downloads; without it, only the installers.
+      - name: Build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          extra=()
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            extra=(--config src-tauri/tauri.updater.conf.json)
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: no update files, the app will not see this release as an update"
+          fi
+          npx tauri build ${{ matrix.args }} "${extra[@]}"
 
       - name: Collect Windows files
         if: matrix.os == 'windows-latest'
@@ -47,6 +61,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe out/
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe.sig out/ -ErrorAction SilentlyContinue
           $v = (Get-Content package.json | ConvertFrom-Json).version
           Copy-Item src-tauri/target/release/glossa.exe "out/Glossa_${v}_portable.exe"
 
@@ -55,6 +70,12 @@ jobs:
         run: |
           mkdir -p out
           cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg out/
+          v=$(node -p "require('./package.json').version")
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Glossa.app.tar.gz
+          if [ -f "$app.sig" ]; then
+            cp "$app" "out/Glossa_${v}_universal.app.tar.gz"
+            cp "$app.sig" "out/Glossa_${v}_universal.app.tar.gz.sig"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -74,6 +95,7 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - run: node scripts/latest-json.mjs out ${{ steps.v.outputs.version }} ${{ github.repository }}
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.v.outputs.version }}

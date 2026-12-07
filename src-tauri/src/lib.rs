@@ -90,7 +90,7 @@ fn is_app_window(label: &str) -> bool {
 
 /// Writes every window's entry. Done on a worker thread, one write at a time, each with the
 /// newest entries, through a temporary file so a crash mid-write never leaves half a record.
-fn persist_session(app: &tauri::AppHandle) {
+fn persist_session(app: &tauri::AppHandle) -> tauri::async_runtime::JoinHandle<()> {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _io = SESSION_IO.lock().unwrap_or_else(|e| e.into_inner());
@@ -105,7 +105,7 @@ fn persist_session(app: &tauri::AppHandle) {
         if fs::write(&tmp, text).is_ok() {
             let _ = fs::rename(&tmp, &path);
         }
-    });
+    })
 }
 
 #[tauri::command]
@@ -119,9 +119,9 @@ async fn load_session(app: tauri::AppHandle) -> Result<String, String> {
     .await
 }
 
-/// The calling window's own entry.
+/// The calling window's own entry. Answers once it is on disk (an update may end the app next).
 #[tauri::command]
-fn save_session(app: tauri::AppHandle, window: WebviewWindow, store: Store, data: String) -> Result<(), String> {
+async fn save_session(app: tauri::AppHandle, window: WebviewWindow, store: Store<'_>, data: String) -> Result<(), String> {
     let v: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
     {
         let mut st = store.lock().map_err(|e| e.to_string())?;
@@ -133,8 +133,7 @@ fn save_session(app: tauri::AppHandle, window: WebviewWindow, store: Store, data
             None => st.session.push((label, v)),
         }
     }
-    persist_session(&app);
-    Ok(())
+    persist_session(&app).await.map_err(|e| e.to_string())
 }
 
 /// The window, other than the caller, that has this file open.
@@ -304,6 +303,40 @@ fn second_launch(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     }
 }
 
+/// How this copy of Glossa was installed, which decides how it can update:
+/// "installed" (Windows installer: the update installs itself), "portable" (a lone .exe:
+/// the new one is downloaded by hand), "app" (macOS: the app replaces itself) or "other".
+#[tauri::command]
+fn install_kind() -> &'static str {
+    if cfg!(target_os = "macos") {
+        return "app";
+    }
+    if !cfg!(windows) {
+        return "other";
+    }
+    // the installer puts its uninstaller next to the program; a portable copy stands alone
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("uninstall.exe").is_file()))
+        .unwrap_or(false);
+    if installed { "installed" } else { "portable" }
+}
+
+/// Unsaved documents in all windows (each window reports its own with its session entry).
+#[tauri::command]
+fn unsaved_count(store: Store) -> u64 {
+    store
+        .lock()
+        .map(|st| st.session.iter().map(|(_, v)| v["unsaved"].as_u64().unwrap_or(0)).sum())
+        .unwrap_or(0)
+}
+
+/// How many editor windows are open.
+#[tauri::command]
+fn window_count(app: tauri::AppHandle) -> usize {
+    app.webview_windows().keys().filter(|l| is_app_window(l)).count()
+}
+
 /// Brings an editor window to the front.
 #[tauri::command]
 fn focus_window(app: tauri::AppHandle, label: String) {
@@ -365,11 +398,14 @@ pub fn run() {
         // first, so a second launch hands over its files and ends before opening a window
         .plugin(tauri_plugin_single_instance::init(second_launch))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(Mutex::new(Shared::default()))
         .invoke_handler(tauri::generate_handler![
             read_text, write_text, file_mtime, initial_file, load_session, save_session, app_read,
             app_write, selftest_output, file_owner, open_window, take_boot, parcel_put, parcel_take,
-            window_at_cursor, focus_window, take_open_files
+            window_at_cursor, focus_window, take_open_files, install_kind, unsaved_count, window_count
         ])
         .on_window_event(|window, event| {
             let label = window.label().to_string();
@@ -402,7 +438,7 @@ pub fn run() {
                         Err(_) => false,
                     };
                     if forget {
-                        persist_session(app);
+                        drop(persist_session(app));
                     }
                     // the 새 창 windows belong to an editor window: with the last one gone, the app ends
                     if !others {

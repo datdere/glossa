@@ -11,6 +11,7 @@ import { icons } from './icons.js';
 import { computeChanges } from './diff.js';
 import { Redline, showChanges, rejectInto, acceptInto } from './redline.js';
 import { openSideWindow } from './sidewindow.js';
+import { initUpdates, installOnClose, __updates } from './updates.js';
 // Pretendard split into ~90 small pieces by Unicode range: only the pieces whose
 // characters are on screen get loaded, instead of one 2 MB file.
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
@@ -230,6 +231,7 @@ function writeSession() {
     files: open.map(t => t.filePath),
     active: cur && cur.filePath,
     scroll: Object.fromEntries(open.filter(t => t.scrollTop > 0).map(t => [t.filePath, Math.round(t.scrollTop)])),
+    unsaved: tabs.filter(t => t.dirty).length, // so an update can tell whether every window is saved
   });
 }
 function rememberSession() {
@@ -375,6 +377,7 @@ function setDirty(tab, v) {
     updateWelcome();
   }
   if (changed || tab === cur) renderTabsSoon();
+  if (changed) rememberSession();
 }
 let tabsQueued = false;
 function renderTabsSoon() {
@@ -1504,7 +1507,11 @@ sys.onCloseRequested({
     await writeSession();
     const n = tabs.filter(t => t.dirty).length;
     const block = n > 0 && !(await sys.ask(`저장하지 않은 문서가 ${n}개 있습니다. 저장하지 않고 닫을까요?`, '닫기', '취소'));
-    if (!block) closeAllWindows();
+    if (!block) {
+      closeAllWindows();
+      // the last window going: an update downloaded in the background installs now
+      if (myLabel === 'main' && await sys.windowCount() <= 1) await installOnClose();
+    }
     return block;
   },
 });
@@ -1554,6 +1561,7 @@ async function restoreTabs(session, first) {
     rememberSession();
   }
   openSentFiles(); // any that came while this window was starting
+  initUpdates({ toast, icon, flushSession: writeSession, isMain }).catch(console.error);
   for (const w of others) await sys.openWindow({ restore: w }, { slot: w });
   if (!isMain) return;
   const check = await sys.selftestOutput();
@@ -1568,4 +1576,5 @@ window.__glossa = {
   compareWith, endCompare, acceptChanges, rejectChanges, memoOnChange, currentChanges, saveNextVersion, nextVersionPath,
   drag: onDrag, openWindow, closeAllWindows, recordKey,
   exportTab, importTab, sendTab, moveTabTo, get label() { return myLabel; },
+  updates: __updates,
 };

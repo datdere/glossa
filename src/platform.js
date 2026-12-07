@@ -134,6 +134,70 @@ export async function fileOwner(path) {
   try { return await (await tauri()).core.invoke('file_owner', { path }); } catch { return null; }
 }
 
+// ---------- updates ----------
+// In a plain browser, tests stand in with window.__fakeUpdates = { version, kind, update, unsaved,
+// windows, log: [] }, where update is {version, notes} or null.
+const fu = () => (typeof window !== 'undefined' && window.__fakeUpdates) || null;
+export async function appVersion() {
+  if (!isDesktop) return (fu() && fu().version) || '0.0.0';
+  return (await import('@tauri-apps/api/app')).getVersion();
+}
+// "installed" | "portable" | "app" | "other" (see install_kind in the app)
+export async function installKind() {
+  if (!isDesktop) return (fu() && fu().kind) || 'other';
+  try { return await (await tauri()).core.invoke('install_kind'); } catch { return 'other'; }
+}
+// A newer version, or null: {version, notes, date, download(onProgress), install(restart)}.
+// onProgress(done, total) in bytes (total may be 0 when unknown). Throws when it cannot ask.
+export async function checkUpdate() {
+  if (!isDesktop) {
+    const f = fu(), u = f && f.update;
+    if (!f) throw new Error('no updates in a browser');
+    if (f.fail) throw new Error(f.fail);
+    return u && {
+      version: u.version, notes: u.notes || '', date: null,
+      download: async on => { f.log.push('download'); on(50, 100); on(100, 100); },
+      install: async restart => { f.log.push('install:' + restart); },
+    };
+  }
+  const { check } = await import('@tauri-apps/plugin-updater');
+  const u = await check({ timeout: 30000 });
+  if (!u) return null;
+  return {
+    version: u.version, notes: u.body || '', date: u.date || null,
+    download: async on => {
+      let done = 0, total = 0;
+      await u.download(e => {
+        if (e.event === 'Started') total = e.data.contentLength || 0;
+        else if (e.event === 'Progress') { done += e.data.chunkLength; on(done, total); }
+      });
+    },
+    // Windows: starts the installer and ends the app (and opens it again if restart)
+    install: restart => u.install({ restartAfterInstall: restart }),
+  };
+}
+export async function relaunch() {
+  if (!isDesktop) { if (fu()) fu().log.push('relaunch'); return; }
+  await (await import('@tauri-apps/plugin-process')).relaunch();
+}
+export async function openUrl(url) {
+  if (!isDesktop) { if (fu()) fu().log.push('open:' + url); else window.open(url); return; }
+  await (await import('@tauri-apps/plugin-opener')).openUrl(url);
+}
+// unsaved documents in all windows, as each window last reported them
+export async function unsavedCount() {
+  if (!isDesktop) {
+    let own = 0;
+    try { own = JSON.parse(localStorage.getItem('glossa.session')).windows[0].unsaved || 0; } catch {}
+    return own + ((fu() && fu().unsaved) || 0);
+  }
+  try { return await (await tauri()).core.invoke('unsaved_count'); } catch { return 0; }
+}
+export async function windowCount() {
+  if (!isDesktop) return (fu() && fu().windows) || 1;
+  try { return await (await tauri()).core.invoke('window_count'); } catch { return 1; }
+}
+
 // Small records the app keeps for itself (e.g. a comparison's earlier version), by key.
 // Empty text removes the record.
 export async function appRead(key) {

@@ -11,7 +11,7 @@
 <header id="top">
 <div id="bar" role="toolbar" aria-label="도구 모음">
   <div class="group file">
-    <span class="wordmark">Glossa</span>
+    <button class="wordmark" id="btnAbout" data-tip="Glossa 정보 · 업데이트">Glossa</button>
     <button class="ib" id="btnOutline" data-tip="목차 · Ctrl+\"><i data-icon="list-linear"></i></button>
     <span class="rule"></span>
     <button class="ib" id="btnOpen" data-tip="열기 · Ctrl+O"><i data-icon="folder-open-linear"></i></button>
@@ -121,6 +121,24 @@
   <i data-icon="chat-round-line-linear"></i><span class="bubble-label">메모 추가</span><span class="bubble-key">Ctrl+Alt+M</span>
 </button>
 <div id="toast" role="status"></div>
+<div id="about" role="dialog" aria-label="Glossa 정보" hidden>
+  <div class="ab-head"><span class="wordmark">Glossa</span><span id="abVersion"></span></div>
+  <p id="abStatus"></p>
+  <button id="abCheck" class="ab-btn">업데이트 확인</button>
+  <fieldset>
+    <legend>업데이트</legend>
+    <label><input type="radio" name="upd" value="auto"><span><b>자동으로</b><small id="abAutoText"></small></span></label>
+    <label><input type="radio" name="upd" value="notify"><span><b>알려 주기</b><small>새 버전이 나오면 알려 주고, 설치는 직접 합니다</small></span></label>
+    <label><input type="radio" name="upd" value="off"><span><b>끄기</b><small>스스로 확인하지 않습니다. 위 버튼으로는 언제든 확인할 수 있습니다</small></span></label>
+  </fieldset>
+  <p class="ab-note">새 버전은 GitHub의 Glossa 릴리스에서 확인합니다.</p>
+</div>
+<div id="upd" role="status" hidden>
+  <i data-icon="download-minimalistic-linear" class="upd-ic"></i>
+  <div class="upd-text"><b id="updTitle"></b><span id="updSub"></span><div class="upd-bar"><span></span></div></div>
+  <button id="updGo"></button>
+  <button class="ib sm" id="updLater" data-tip="나중에"><i data-icon="close-linear"></i></button>
+</div>
 <div id="tip" role="tooltip"></div>
 <div id="chpop" role="menu">
   <span class="chp-kind"></span>

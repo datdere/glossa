@@ -13,6 +13,7 @@ const names = [
   'arrow-right-linear', 'document-add-linear', 'add-circle-linear', 'minus-circle-linear', 'reply-linear',
   'refresh-linear', 'pen-linear', 'close-linear', 'add-linear', 'document-text-linear', 'list-linear',
   'transfer-horizontal-linear', 'window-frame-linear', 'close-circle-linear', 'eye-linear', 'eye-closed-linear',
+  'download-minimalistic-linear', 'restart-linear', 'square-arrow-right-up-linear',
 ];
 const out = {};
 for (const n of names) {

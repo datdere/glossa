@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Glossa",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "identifier": "app.glossa.editor",
   "build": {
     "frontendDist": "../dist",
@@ -32,5 +32,12 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "windows": { "nsis": { "installMode": "currentUser", "languages": ["Korean", "English"] } },
     "macOS": { "minimumSystemVersion": "10.15" }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFMjY5Nzg4Qjg0QkZCMUIKUldRYiswdTRpSmNtdmwvQ2U0VVNDeGQ5ZzVuL2F5SEdkelM5QWl1V1ViQ2xwQkZYQXJ5VXppQVEK",
+      "endpoints": ["https://github.com/datdere/glossa/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
   }
 }
