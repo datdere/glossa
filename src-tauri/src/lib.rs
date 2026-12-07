@@ -3,7 +3,7 @@ use std::fs;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use serde_json::Value;
-use tauri::{Manager, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 /// File access can hang (a dropped network drive, a stopped WSL), so it runs on a
 /// worker thread: a slow file never freezes the window.
@@ -72,6 +72,8 @@ struct Shared {
     parcels: HashMap<u64, String>,
     /// app windows, the most recently focused first: the best guess at which is on top
     z: Vec<String>,
+    /// files sent by a later launch ("Open with" while Glossa is running), until a window opens them
+    to_open: Vec<String>,
     /// numbers for parcels, and for windows
     seq: u64,
     windows: u64,
@@ -263,6 +265,45 @@ fn window_at_cursor(app: tauri::AppHandle, store: Store) -> Option<Hit> {
     })
 }
 
+/// Files a later launch passed on (see `run`). Taken once, by whichever window asks first.
+#[tauri::command]
+fn take_open_files(store: Store) -> Vec<String> {
+    store.lock().map(|mut st| std::mem::take(&mut st.to_open)).unwrap_or_default()
+}
+
+/// Glossa is already running and was started again, e.g. by "Open with" in Explorer:
+/// the files go to the window used last, as new tabs, and that window comes to the front.
+/// Selecting several files and pressing Enter starts one launch per file, all at once,
+/// so the files wait in a list: the window takes them when told, or when it has finished
+/// starting if it was not ready yet.
+fn second_launch(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
+    let files: Vec<String> = argv
+        .iter()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .map(|a| std::path::Path::new(&cwd).join(a)) // a relative name is from where it was started
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let store = app.state::<Mutex<Shared>>();
+    let Ok(mut st) = store.lock() else { return };
+    st.to_open.extend(files);
+    let windows = app.webview_windows();
+    let target = st
+        .z
+        .iter()
+        .chain(std::iter::once(&"main".to_string()))
+        .find(|l| windows.contains_key(*l))
+        .cloned()
+        .or_else(|| windows.keys().find(|l| is_app_window(l)).cloned());
+    drop(st);
+    if let Some(w) = target.and_then(|l| app.get_webview_window(&l)) {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        let _ = app.emit_to(tauri::EventTarget::webview_window(w.label()), "glossa:open-files", ());
+    }
+}
+
 /// Brings an editor window to the front.
 #[tauri::command]
 fn focus_window(app: tauri::AppHandle, label: String) {
@@ -321,12 +362,14 @@ fn selftest_output() -> Option<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // first, so a second launch hands over its files and ends before opening a window
+        .plugin(tauri_plugin_single_instance::init(second_launch))
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(Shared::default()))
         .invoke_handler(tauri::generate_handler![
             read_text, write_text, file_mtime, initial_file, load_session, save_session, app_read,
             app_write, selftest_output, file_owner, open_window, take_boot, parcel_put, parcel_take,
-            window_at_cursor, focus_window
+            window_at_cursor, focus_window, take_open_files
         ])
         .on_window_event(|window, event| {
             let label = window.label().to_string();

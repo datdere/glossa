@@ -1487,6 +1487,13 @@ sys.listen('glossa:tab-incoming', ({ id, x, y }) => {
 });
 sys.listen('glossa:tab-taken', ({ id, ok }) => { const r = awaiting.get(id); if (r) r(ok); });
 sys.listen('glossa:focus-file', ({ path }) => { const t = tabs.find(x => x.filePath === path); if (t) switchTo(t); });
+// Glossa was started again with files ("Open with" while it runs): they open here as tabs
+let opening = Promise.resolve();
+function openSentFiles() {
+  opening = opening.then(async () => { for (const p of await sys.takeOpenFiles()) await openPath(p); }).catch(console.error);
+  return opening;
+}
+sys.listen('glossa:open-files', () => { if (sessionReady) openSentFiles(); });
 
 // ---------- startup ----------
 sys.onFileDrop(onDrag);
@@ -1546,6 +1553,7 @@ async function restoreTabs(session, first) {
     sessionReady = true;
     rememberSession();
   }
+  openSentFiles(); // any that came while this window was starting
   for (const w of others) await sys.openWindow({ restore: w }, { slot: w });
   if (!isMain) return;
   const check = await sys.selftestOutput();

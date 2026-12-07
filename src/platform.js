@@ -123,6 +123,11 @@ export async function listen(event, cb) {
 export async function focusWindow(label) {
   if (isDesktop) try { await (await tauri()).core.invoke('focus_window', { label }); } catch {}
 }
+// Files Glossa was asked to open while already running ("Open with" again). Taken once.
+export async function takeOpenFiles() {
+  if (!isDesktop) return [];
+  try { return await (await tauri()).core.invoke('take_open_files'); } catch { return []; }
+}
 // The other window that has this file open, if any.
 export async function fileOwner(path) {
   if (!isDesktop) return (fw() && fw().owner && fw().owner(path)) || null;
