@@ -129,6 +129,21 @@ check('narrow window: 정보 button shown as an icon', st.w > 20 && st.h > 20 &&
 await p.click('#btnAbout');
 check('narrow window: it opens the 정보 panel', await p.evaluate(() => !document.querySelector('#about').hidden));
 await sleep(800); await p.screenshot({ path: SP + '/update-panel-narrow.png' });
+// the toolbar fits at every width down to the window's minimum (820): nothing overlaps or runs off
+const clashes = [];
+for (const w of [820, 950, 1080, 1081, 1120, 1180, 1181, 1320]) {
+  await p.setViewportSize({ width: w, height: 700 });
+  await sleep(100);
+  const c = await p.evaluate(() => {
+    const R = [...document.querySelectorAll('#bar > .group > *')].filter(e => e.offsetParent).map(e => [e.id || e.className, e.getBoundingClientRect()]).filter(([, r]) => r.width);
+    const bad = R.filter(([, r]) => r.left < 0 || r.right > innerWidth).map(([n]) => n + ' off screen');
+    for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) { const a = R[i][1], b = R[j][1];
+      if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) bad.push(R[i][0] + ' / ' + R[j][0]); }
+    return bad;
+  });
+  if (c.length) clashes.push(w + ': ' + c.join(', '));
+}
+check('toolbar: nothing overlaps from 820 to 1320 wide', clashes.length === 0, clashes.join(' | '));
 await p.close();
 
 check('no page errors', errs.length === 0, errs.join(' | '));
