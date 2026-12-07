@@ -151,19 +151,28 @@ function switchTo(tab) {
   if (cur.compare) scheduleCompare(cur, 0);
 }
 
-async function closeTab(tab) {
-  if (tab.dirty) {
+// moved: the tab went to another window, so nothing is lost (and a window left without
+// tabs closes, in the app)
+async function closeTab(tab, { moved = false } = {}) {
+  if (tab.dirty && !moved) {
     if (tab !== cur) switchTo(tab);
     const ok = await sys.ask(`'${tab.fileName}'의 변경 내용을 저장하지 않았습니다. 저장하지 않고 닫을까요?`, '닫기', '취소');
     if (!ok) return;
   }
   const i = tabs.indexOf(tab);
+  if (i < 0) return;
   if (tab === cur && sourceMode) setSourceMode(false, true);
   if (tab.views) [...tab.views].forEach(v => v.close());
   forgetThreads(tab);
   if (tab.editor) tab.editor.destroy();
   tab.el.remove();
   tabs.splice(i, 1);
+  if (moved && !tabs.length && sys.isDesktop) {
+    cur = null;
+    closeAllWindows();
+    sys.quit();
+    return;
+  }
   if (tab === cur) {
     cur = null;
     switchTo(tabs[Math.min(i, tabs.length - 1)] || newTab());
@@ -175,7 +184,7 @@ function renderTabs() {
   tabsEl.querySelectorAll('.tab').forEach(t => t.remove());
   const add = $('#tabAdd');
   for (const t of tabs) {
-    const b = el('div', 'tab' + (t === cur ? ' on' : '') + (t.dirty ? ' dirty' : '') + (t.externalPending ? ' warn' : ''));
+    const b = el('div', 'tab' + (t === cur ? ' on' : '') + (t.dirty ? ' dirty' : '') + (t.externalPending ? ' warn' : '') + (tdrag && tdrag.on && tdrag.tab === t ? ' lifted' : ''));
     b.dataset.id = t.id;
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', t === cur);
@@ -201,6 +210,7 @@ tabsEl.addEventListener('mousedown', e => {
   if (t && e.button === 1) { e.preventDefault(); closeTab(tabs.find(x => x.id === +t.dataset.id)); }
 });
 tabsEl.addEventListener('click', e => {
+  if (justDragged) return;
   if (e.target.closest('#tabAdd')) { openFile(); return; }
   const t = e.target.closest('.tab'); if (!t) return;
   const tab = tabs.find(x => x.id === +t.dataset.id);
@@ -259,6 +269,10 @@ const readFile = (path, ms = 8000) => within(Promise.all([sys.readText(path), sy
 async function openPath(path, { quiet = false, background = false, loaded = null } = {}) {
   const open = tabs.find(t => t.filePath === path);
   if (open) { if (!background) switchTo(open); return open; }
+  if (!background) {
+    const owner = await sys.fileOwner(path);
+    if (owner) { showInWindow(owner, path); return null; }
+  }
   try {
     const [raw, m] = loaded || await readFile(path);
     const tab = background ? newTab({ asleep: true }) : isBlank(cur) ? cur : newTab();
@@ -299,6 +313,7 @@ async function save(as = false, tab = cur, defaultPath = null) {
   }
   const other = tabs.find(t => t !== tab && t.filePath === path);
   if (other) { sys.alertBox('그 파일은 다른 탭에서 열려 있습니다. 그 탭을 닫은 뒤 다시 저장하세요.'); return false; }
+  if (path !== tab.filePath && await sys.fileOwner(path)) { sys.alertBox('그 파일은 다른 창에서 열려 있습니다. 그 탭을 닫은 뒤 다시 저장하세요.'); return false; }
   saving = true;
   try {
     await sys.writeText(path, toDisk(tab, currentMarkdown(tab)));
@@ -1250,6 +1265,229 @@ function openWindow(tab = cur) {
 }
 function closeAllWindows() { for (const t of tabs) if (t.views) [...t.views].forEach(v => v.close()); }
 
+// ---------- several windows: dragging tabs between them ----------
+// A tab dragged along the tab strip changes places. Pulled away from the strip it comes loose:
+// dropped over another Glossa window it moves there, dropped anywhere else it opens in a new
+// window. The tab travels as its text (memos included), file, unsaved state and comparison;
+// its undo history stays behind, as when a tab sleeps.
+let myLabel = 'main';
+const TEAR = 36; // how far below the tab strip a dragged tab comes loose
+const stripBottom = () => tabsEl.getBoundingClientRect().bottom;
+const inWindow = (x, y) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+
+function exportTab(tab) {
+  if (tab === cur) tab.scrollTop = scroller.scrollTop;
+  const c = tab.compare;
+  return {
+    md: currentMarkdown(tab), filePath: tab.filePath, fileName: tab.fileName, lastMtime: tab.lastMtime, dirty: tab.dirty,
+    eol: tab.eol, bom: tab.bom, trailingNL: tab.trailingNL, scrollTop: Math.round(tab.scrollTop || 0),
+    externalPending: tab.externalPending, compare: c && { basePath: c.basePath, baseName: c.baseName, md: c.md, on: c.on },
+  };
+}
+// Adds a tab sent from another window at `index`, and shows it. A lone blank tab gives way.
+function importTab(s, index = tabs.length) {
+  const md = s.md || '';
+  const same = s.filePath && tabs.find(t => t.filePath === s.filePath);
+  if (same) { // already open here: the one brought over is the newer
+    switchTo(same);
+    if (s.dirty) { if (same === cur && sourceMode) setSourceMode(false, true); buildEditor(same, md); setDirty(same, true); }
+    return same;
+  }
+  const blank = tabs.length === 1 && isBlank(cur) ? cur : null;
+  const tab = newTab({ asleep: true });
+  Object.assign(tab, {
+    filePath: s.filePath || null, fileName: s.fileName || '새 문서.md', lastMtime: s.lastMtime || 0,
+    eol: s.eol || '\n', bom: s.bom || '', trailingNL: s.trailingNL !== false, scrollTop: s.scrollTop || 0,
+    externalPending: !!s.externalPending, md, memoCount: countThreads(md),
+  });
+  const c = s.compare;
+  tab.compare = c ? { basePath: c.basePath, baseName: c.baseName, md: c.md, on: c.on !== false } : null;
+  tabs.splice(tabs.indexOf(tab), 1);
+  tabs.splice(Math.max(0, Math.min(index, tabs.length)), 0, tab);
+  switchTo(tab);
+  setDirty(tab, !!s.dirty);
+  if (blank && blank !== tab) closeTab(blank);
+  rememberSession();
+  return tab;
+}
+function moveTabTo(tab, index) {
+  const i = tabs.indexOf(tab);
+  if (i < 0) return;
+  tabs.splice(i, 1);
+  tabs.splice(index > i ? index - 1 : index, 0, tab);
+  renderTabs();
+  rememberSession();
+}
+
+// Sends a tab to another window (dest = {label, x, y}) or to a new one (dest = null).
+// The tab leaves only once the other window says it has it; until then it stays read-only here.
+// Should no answer come, a copy left behind is better than a lost document.
+const awaiting = new Map(); // parcel id -> resolve(ok)
+async function sendTab(tab, dest) {
+  if (tab.moving) return false;
+  if (tab === cur && sourceMode) setSourceMode(false);
+  tab.moving = true;
+  if (tab.editor) tab.editor.setEditable(false, false);
+  let ok;
+  try {
+    const id = await sys.parcelPut(JSON.stringify({ ...exportTab(tab), from: myLabel }));
+    const answer = new Promise(res => awaiting.set(id, res));
+    if (dest) sys.emitTo(dest.label, 'glossa:tab-incoming', { id, x: dest.x, y: dest.y });
+    else if (!(await sys.openWindow({ take: id }, { atCursor: true }))) ok = false;
+    if (ok === undefined) {
+      ok = await within(answer, dest ? 5000 : 20000).catch(() => null);
+      if (ok == null && await sys.parcelTake(id)) ok = false; // taken back: it never left
+      else if (ok == null) ok = await within(answer, 10000).catch(() => null);
+    }
+    if (ok === false) await sys.parcelTake(id);
+    awaiting.delete(id);
+  } catch (err) { console.error(err); ok = false; }
+  tab.moving = false;
+  if (ok) {
+    if (dest) sys.focusWindow(dest.label);
+    await closeTab(tab, { moved: true });
+    return true;
+  }
+  if (tab.editor) tab.editor.setEditable(true, false);
+  toast(ok === null ? '다른 창이 답하지 않아 이 창에도 탭을 남겨 두었습니다'
+    : sys.isDesktop || dest ? '탭을 옮기지 못했습니다' : '새 창은 데스크톱 앱에서만 열 수 있습니다');
+  return false;
+}
+// a tab sent here
+async function receiveTab(id, index) {
+  const raw = await sys.parcelTake(id);
+  if (!raw) return false;
+  let s = null;
+  try { s = JSON.parse(raw); importTab(s, index); }
+  catch (err) { console.error(err); if (s) sys.emitTo(s.from, 'glossa:tab-taken', { id, ok: false }); return false; }
+  sys.emitTo(s.from, 'glossa:tab-taken', { id, ok: true });
+  return true;
+}
+function showInWindow(label, path) {
+  sys.emitTo(label, 'glossa:focus-file', { path });
+  sys.focusWindow(label);
+}
+
+// where a tab dropped at x would go: before the first tab whose middle is right of x
+function dropIndexAt(x) {
+  const els = [...tabsEl.querySelectorAll('.tab')];
+  const i = els.findIndex(e => { const r = e.getBoundingClientRect(); return x < r.left + r.width / 2; });
+  return i < 0 ? els.length : i;
+}
+const tabMark = el('div'), tabGhost = el('div');
+tabMark.id = 'tabMark'; tabGhost.id = 'tabGhost';
+document.body.append(tabMark, tabGhost);
+function showMark(i) { // null hides it
+  if (i == null) { tabMark.classList.remove('show'); return; }
+  const els = tabsEl.querySelectorAll('.tab'), br = tabsEl.getBoundingClientRect();
+  const x = !els.length ? br.left + 16 : i < els.length ? els[i].getBoundingClientRect().left : els[els.length - 1].getBoundingClientRect().right;
+  Object.assign(tabMark.style, { left: Math.round(Math.min(br.right - 2, Math.max(br.left, x))) + 'px', top: br.top + 7 + 'px', height: br.height - 10 + 'px' });
+  tabMark.classList.add('show');
+}
+
+let tdrag = null, justDragged = false;
+tabsEl.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || e.pointerType === 'touch') return;
+  const t = e.target.closest('.tab');
+  if (!t || e.target.closest('.tab-x')) return;
+  const tab = tabs.find(x => x.id === +t.dataset.id);
+  if (tab) tdrag = { tab, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pid: e.pointerId, on: false, mode: null };
+});
+window.addEventListener('pointermove', e => {
+  const d = tdrag;
+  if (!d) return;
+  // released where we did not hear it (outside the window some webviews report no buttons)
+  if (!(e.buttons & 1) && inWindow(e.clientX, e.clientY)) { dragEnd(false); return; }
+  d.x = e.clientX; d.y = e.clientY;
+  if (!d.on) {
+    if (Math.hypot(d.x - d.x0, d.y - d.y0) < 6) return;
+    d.on = true;
+    try { tabsEl.setPointerCapture(d.pid); } catch {}
+    document.body.classList.add('tab-dragging');
+    clearTimeout(tipTimer); tip.classList.remove('show'); hideBubble();
+    tabGhost.innerHTML = '';
+    const n = el('span', 'tg-name'); n.textContent = d.tab.fileName.replace(/\.(md|markdown)$/i, '');
+    tabGhost.append(el('i', 'tab-ic', icon('document-text-linear')), n, el('span', 'tg-hint'));
+    tabGhost.classList.add('show');
+    renderTabs();
+  }
+  dragUpdate();
+});
+window.addEventListener('pointerup', e => { if (tdrag) { tdrag.x = e.clientX; tdrag.y = e.clientY; dragEnd(true); } });
+window.addEventListener('pointercancel', () => { if (tdrag) dragEnd(false); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && tdrag && tdrag.on) { e.preventDefault(); e.stopPropagation(); dragEnd(false); } }, true);
+
+const loose = () => ({ kind: tabs.length > 1 ? 'new' : 'none' }); // a lone tab has nowhere new to go
+function dragUpdate() {
+  const d = tdrag;
+  if (inWindow(d.x, d.y)) setMode(d.y <= stripBottom() + TEAR ? { kind: 'reorder', index: dropIndexAt(d.x) } : loose());
+  else lookOutside(d);
+  const w = tabGhost.offsetWidth, h = tabGhost.offsetHeight;
+  tabGhost.style.transform = `translate(${Math.round(Math.min(innerWidth - w - 6, Math.max(6, d.x - 24)))}px,${Math.round(Math.min(innerHeight - h - 6, Math.max(6, d.y - h / 2)))}px)`;
+}
+// Outside this window: ask which window is under the mouse, again and again while the mouse
+// stays out (so the window below keeps showing where the tab would land).
+function lookOutside(d) {
+  if (d.asking) return;
+  d.asking = true;
+  sys.windowAtCursor().then(hit => {
+    d.asking = false;
+    if (tdrag !== d || inWindow(d.x, d.y)) return;
+    if (!hit) setMode(loose());
+    else if (hit.label !== myLabel) setMode({ kind: 'other', label: hit.label, x: hit.x, y: hit.y });
+    setTimeout(() => { if (tdrag === d && !inWindow(d.x, d.y)) lookOutside(d); }, 80);
+  });
+}
+const HINTS = { reorder: '', new: '놓으면 새 창으로 엽니다', other: '놓으면 그 창으로 옮깁니다', none: '창에 탭이 하나뿐입니다' };
+function setMode(m) {
+  const d = tdrag, prev = d.mode;
+  if (prev && prev.kind === 'other' && (m.kind !== 'other' || m.label !== prev.label)) sys.emitTo(prev.label, 'glossa:tab-hover', null);
+  if (m.kind === 'other') sys.emitTo(m.label, 'glossa:tab-hover', { x: m.x, y: m.y });
+  d.mode = m;
+  showMark(m.kind === 'reorder' ? m.index : null);
+  tabGhost.querySelector('.tg-hint').textContent = HINTS[m.kind];
+  tabGhost.classList.toggle('loose', m.kind !== 'reorder');
+}
+async function dragEnd(drop) {
+  const d = tdrag;
+  tdrag = null;
+  if (!d || !d.on) return; // a plain click
+  justDragged = true;
+  setTimeout(() => { justDragged = false; }, 0); // the click that follows the drop
+  document.body.classList.remove('tab-dragging');
+  tabGhost.classList.remove('show');
+  showMark(null);
+  const m = d.mode;
+  if (m && m.kind === 'other') sys.emitTo(m.label, 'glossa:tab-hover', null);
+  renderTabs();
+  if (!drop || !m || !tabs.includes(d.tab)) return;
+  if (inWindow(d.x, d.y)) {
+    if (d.y <= stripBottom() + TEAR) moveTabTo(d.tab, dropIndexAt(d.x));
+    else if (tabs.length > 1) sendTab(d.tab, null);
+    return;
+  }
+  const hit = await sys.windowAtCursor(); // where the mouse is now
+  if (hit && hit.label !== myLabel) sendTab(d.tab, hit);
+  else if (!hit && tabs.length > 1) sendTab(d.tab, null);
+}
+
+// what other windows send here
+let hoverTimer;
+function hideDropHint() { clearTimeout(hoverTimer); showMark(null); document.body.classList.remove('tab-drop'); }
+sys.listen('glossa:tab-hover', h => {
+  if (!h) { hideDropHint(); return; }
+  clearTimeout(hoverTimer);
+  showMark(h.y <= stripBottom() + TEAR ? dropIndexAt(h.x) : tabs.length);
+  document.body.classList.add('tab-drop');
+  hoverTimer = setTimeout(hideDropHint, 1000); // the dragging window went quiet
+});
+sys.listen('glossa:tab-incoming', ({ id, x, y }) => {
+  hideDropHint();
+  receiveTab(id, y != null && y <= stripBottom() + TEAR ? dropIndexAt(x) : tabs.length);
+});
+sys.listen('glossa:tab-taken', ({ id, ok }) => { const r = awaiting.get(id); if (r) r(ok); });
+sys.listen('glossa:focus-file', ({ path }) => { const t = tabs.find(x => x.filePath === path); if (t) switchTo(t); });
+
 // ---------- startup ----------
 sys.onFileDrop(onDrag);
 window.addEventListener('pagehide', closeAllWindows);
@@ -1265,13 +1503,10 @@ sys.onCloseRequested({
 });
 applyOutline();
 switchTo(newTab());
-(async () => {
-  const first = await sys.initialFile();
-  const session = await sys.loadSession();
+// Restores one window's tabs: every file is read, but only the tab on screen gets an editor.
+async function restoreTabs(session, first) {
   const scroll = session.scroll || {};
-  // restore last session: every file is read, but only the tab on screen gets an editor
   const start = cur;
-  try {
   // read every file at once; one that does not answer within 5 s is left out
   const files = session.files || [];
   const read = await Promise.all(files.map(p => readFile(p, 5000).catch(() => null)));
@@ -1288,10 +1523,31 @@ switchTo(newTab());
     if (t !== start) switchTo(t);
   }
   if (cur !== start && tabs.includes(start) && isBlank(start)) await closeTab(start);
+}
+(async () => {
+  myLabel = await sys.windowLabel();
+  const isMain = myLabel === 'main';
+  // the first window brings back the last session and opens a window for each other one kept;
+  // a window the app opens starts with what it was given
+  const boot = isMain ? null : await sys.takeBoot();
+  let others = [];
+  try {
+    if (boot && boot.take != null) {
+      if (!(await receiveTab(boot.take))) { await sys.quit(); return; } // the tab stayed where it was
+    } else if (boot && boot.restore) await restoreTabs(boot.restore);
+    else if (isMain) {
+      const first = await sys.initialFile();
+      const session = await sys.loadSession();
+      const all = session.windows || [session];
+      others = all.slice(1).filter(w => w && w.files && w.files.length);
+      await restoreTabs(all[0] || {}, first);
+    }
   } finally {
     sessionReady = true;
     rememberSession();
   }
+  for (const w of others) await sys.openWindow({ restore: w }, { slot: w });
+  if (!isMain) return;
   const check = await sys.selftestOutput();
   if (check) (await import('./selftest.js')).selftest(check, window.__glossa);
 })();
@@ -1303,4 +1559,5 @@ window.__glossa = {
   get cur() { return cur; }, toggleOutline,
   compareWith, endCompare, acceptChanges, rejectChanges, memoOnChange, currentChanges, saveNextVersion, nextVersionPath,
   drag: onDrag, openWindow, closeAllWindows, recordKey,
+  exportTab, importTab, sendTab, moveTabTo, get label() { return myLabel; },
 };

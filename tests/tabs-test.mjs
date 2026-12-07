@@ -180,7 +180,7 @@ check('a file that never answers is skipped after ~5 s', restoreMs < 7500 && ski
 // 13. the record follows changes: switch tab and scroll, then read it back
 await p.click('.tab:nth-of-type(1)');
 await p.waitForTimeout(500);
-const rec = await p.evaluate(() => JSON.parse(localStorage.getItem('glossa.session')));
+const rec = await p.evaluate(() => JSON.parse(localStorage.getItem('glossa.session')).windows[0]);
 check('session record follows tab switches', rec.active === '/t/s1.md' && rec.files.length === 4 && rec.scroll['/t/s3.md'] === 900, JSON.stringify(rec));
 
 console.log('errors', errs);

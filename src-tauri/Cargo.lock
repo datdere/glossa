@@ -1104,6 +1104,7 @@ name = "glossa"
 version = "0.8.0"
 dependencies = [
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

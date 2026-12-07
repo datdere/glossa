@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "tauri": "tauri",
-    "test": "node tests/browser-test.mjs && node tests/interaction-test.mjs && node tests/tabs-test.mjs && node tests/outline-test.mjs && node tests/compare-test.mjs",
+    "test": "node tests/browser-test.mjs && node tests/interaction-test.mjs && node tests/tabs-test.mjs && node tests/outline-test.mjs && node tests/compare-test.mjs && node tests/tabdrag-test.mjs",
     "app": "tauri dev",
     "app:build": "tauri build"
   },

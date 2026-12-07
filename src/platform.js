@@ -3,15 +3,17 @@
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-let core, dialog, win, webview;
+let core, dialog, win, webview, events, wv;
 async function tauri() {
   if (!core) {
     core = await import('@tauri-apps/api/core');
     dialog = await import('@tauri-apps/plugin-dialog');
     win = (await import('@tauri-apps/api/window')).getCurrentWindow();
     webview = (await import('@tauri-apps/api/webview')).getCurrentWebview();
+    events = await import('@tauri-apps/api/event');
+    wv = (await import('@tauri-apps/api/webviewWindow')).getCurrentWebviewWindow();
   }
-  return { core, dialog, win, webview };
+  return { core, dialog, win, webview, events, wv };
 }
 
 const MD_FILTER = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }];
@@ -52,17 +54,81 @@ export async function initialFile() {
 }
 // Open tabs from the last run. Desktop: a JSON file in the app's config folder
 // (older versions kept it in localStorage, which is still read once as a fallback).
+// Each window keeps its own entry: {windows: [{files, active, scroll}, ...]}; older
+// versions wrote one {files, active, scroll}.
 export async function loadSession() {
   let text = '';
   if (isDesktop) { try { text = await (await tauri()).core.invoke('load_session'); } catch {} }
   if (!text) text = localStorage.getItem('glossa.session') || '';
   try { return JSON.parse(text) || {}; } catch { return {}; }
 }
+// this window's entry
 export async function saveSession(data) {
   const text = JSON.stringify(data);
-  if (!isDesktop) { localStorage.setItem('glossa.session', text); return; }
+  if (!isDesktop) { localStorage.setItem('glossa.session', JSON.stringify({ windows: [data] })); return; }
   try { await (await tauri()).core.invoke('save_session', { data: text }); } catch {}
 }
+// ---------- several editor windows ----------
+// Each window has its own tabs. A tab moves to another window as a parcel kept by the app
+// until that window takes it (once only), then the window says so and the tab leaves here.
+// In a plain browser there is one window; tests can stand in for the others with
+// window.__fakeWindows = { label, boot, open(boot), at(), emit(label, event, payload), owner(path),
+// put(data), take(id) } and deliver events with window.__fakeDeliver(event, payload).
+const fakeParcels = new Map(), fakeListeners = new Map();
+let fakeSeq = 0;
+if (!isDesktop && typeof window !== 'undefined') {
+  window.__fakeDeliver = (event, payload) => (fakeListeners.get(event) || []).forEach(cb => cb(payload));
+  window.__fakeParcels = fakeParcels;
+}
+const fw = () => (typeof window !== 'undefined' && window.__fakeWindows) || null;
+
+export async function windowLabel() {
+  if (!isDesktop) return (fw() && fw().label) || 'main';
+  return (await tauri()).wv.label;
+}
+// What this window was opened with: {restore: {files, active, scroll}} or {take: parcel id}.
+export async function takeBoot() {
+  if (!isDesktop) return (fw() && fw().boot) || null;
+  try { return JSON.parse(await (await tauri()).core.invoke('take_boot') || 'null'); } catch { return null; }
+}
+// Opens another editor window. Returns its label, or null.
+export async function openWindow(boot, { atCursor = false, slot = null } = {}) {
+  if (!isDesktop) return fw() ? fw().open(boot) : null;
+  try {
+    return await (await tauri()).core.invoke('open_window', { boot: JSON.stringify(boot), slot: slot && JSON.stringify(slot), atCursor });
+  } catch (e) { console.error(e); return null; }
+}
+// The editor window under the mouse: {label, x, y} (x, y in that window's CSS pixels), or null.
+export async function windowAtCursor() {
+  if (!isDesktop) return fw() ? fw().at() : null;
+  try { return await (await tauri()).core.invoke('window_at_cursor'); } catch { return null; }
+}
+export async function parcelPut(data) {
+  if (!isDesktop) { if (fw() && fw().put) return fw().put(data); fakeParcels.set(++fakeSeq, data); return fakeSeq; }
+  return (await tauri()).core.invoke('parcel_put', { data });
+}
+export async function parcelTake(id) {
+  if (!isDesktop) { if (fw() && fw().take) return fw().take(id); const d = fakeParcels.get(id); fakeParcels.delete(id); return d ?? null; }
+  try { return await (await tauri()).core.invoke('parcel_take', { id }); } catch { return null; }
+}
+export async function emitTo(label, event, payload) {
+  if (!isDesktop) { if (fw()) fw().emit(label, event, payload); return; }
+  try { await (await tauri()).events.emitTo({ kind: 'WebviewWindow', label }, event, payload); } catch (e) { console.error(e); }
+}
+// cb(payload) for events sent to this window
+export async function listen(event, cb) {
+  if (!isDesktop) { fakeListeners.set(event, [...(fakeListeners.get(event) || []), cb]); return; }
+  await (await tauri()).wv.listen(event, e => cb(e.payload));
+}
+export async function focusWindow(label) {
+  if (isDesktop) try { await (await tauri()).core.invoke('focus_window', { label }); } catch {}
+}
+// The other window that has this file open, if any.
+export async function fileOwner(path) {
+  if (!isDesktop) return (fw() && fw().owner && fw().owner(path)) || null;
+  try { return await (await tauri()).core.invoke('file_owner', { path }); } catch { return null; }
+}
+
 // Small records the app keeps for itself (e.g. a comparison's earlier version), by key.
 // Empty text removes the record.
 export async function appRead(key) {
