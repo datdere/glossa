@@ -84,6 +84,39 @@ await p.click('#outlineList .ol-item:nth-child(3)');
 await p.waitForTimeout(200);
 check('narrow: closes after jump', await p.$eval('#outline', e => getComputedStyle(e).display === 'none'));
 
+// 8. the memo margin can be hidden: the page then has the same edge on the right as on the left
+const edges = () => p.evaluate(() => {
+  const pg = document.querySelector('#page').getBoundingClientRect(), sh = document.querySelector('.shell').getBoundingClientRect();
+  return { left: Math.round(sh.left - pg.left), right: Math.round(pg.right - sh.right), margin: getComputedStyle(document.querySelector('#margin')).display, on: document.querySelector('#btnMemos').classList.contains('on') };
+});
+let e8 = await edges();
+check('memos shown by default', e8.margin !== 'none' && e8.on && e8.right > e8.left + 200, JSON.stringify(e8));
+await p.click('#btnMemos');
+await p.waitForTimeout(150);
+e8 = await edges();
+check('button hides memos, right edge matches left', e8.margin === 'none' && !e8.on && e8.left === e8.right, JSON.stringify(e8));
+await p.screenshot({ path: SP + '/memos-off.png' });
+check('memos-off remembered', await p.evaluate(() => localStorage.getItem('glossa.memos')) === '0');
+await p.keyboard.press('Control+Shift+Backslash');
+await p.waitForTimeout(150);
+check('Ctrl+Shift+\\ shows memos again', (await edges()).margin !== 'none');
+await p.keyboard.press('Control+Shift+Backslash');
+await p.waitForTimeout(150);
+check('Ctrl+Shift+\\ hides them again', (await edges()).margin === 'none');
+await p.click('#btnNext');
+await p.waitForTimeout(300);
+check('moving to a memo shows the margin', (await edges()).margin !== 'none');
+await p.click('#btnMemos');
+await p.evaluate(() => {
+  const ed = __glossa.editor; let at = -1;
+  ed.state.doc.descendants((n, pos) => { if (at < 0 && n.type.name === 'paragraph' && n.textContent.startsWith('머리말')) at = pos + 1; });
+  ed.commands.setTextSelection({ from: at, to: at + 3 }); // no focus(): it lands a frame later
+  __glossa.addComment();
+});
+await p.waitForTimeout(200);
+const added = await p.evaluate(() => ({ margin: getComputedStyle(document.querySelector('#margin')).display, focus: document.activeElement.classList.contains('body') && !!document.activeElement.closest('.card'), h: document.activeElement.offsetHeight }));
+check('adding a memo shows the margin and focuses the card', added.margin !== 'none' && added.focus && added.h > 10, JSON.stringify(added));
+
 console.log('errors', errs);
 if (errs.length) process.exitCode = 1;
 await b.close(); await server.close();
