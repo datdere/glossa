@@ -131,7 +131,7 @@ check('narrow window: it opens the 정보 panel', await p.evaluate(() => !docume
 await sleep(800); await p.screenshot({ path: SP + '/update-panel-narrow.png' });
 // the toolbar fits at every width down to the window's minimum (820): nothing overlaps or runs off
 const clashes = [];
-for (const w of [820, 950, 1080, 1081, 1120, 1180, 1181, 1320]) {
+for (const w of [820, 950, 1100, 1101, 1120, 1200, 1201, 1320]) {
   await p.setViewportSize({ width: w, height: 700 });
   await sleep(100);
   const c = await p.evaluate(() => {

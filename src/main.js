@@ -561,7 +561,34 @@ function sizeActiveReply() {
   if (r) autosize(r);
 }
 
+// ---------- memo margin on / off ----------
+// Off: the margin goes and the page gets the same narrow edge on the right as on the left.
+// Anything that needs a memo card (adding, replying, moving between memos) brings it back.
+let memosOn = localStorage.getItem('glossa.memos') !== '0';
+function applyMemos() {
+  document.body.classList.toggle('memos-off', !memosOn);
+  const b = $('#btnMemos');
+  b.classList.toggle('on', memosOn);
+  b.setAttribute('aria-pressed', memosOn);
+  if (memosOn) { margin.querySelectorAll('.card textarea').forEach(autosize); scheduleLayout(); }
+  hideBubble();
+}
+function toggleMemos(force) {
+  const on = force ?? !memosOn;
+  if (on === memosOn) return;
+  memosOn = on;
+  localStorage.setItem('glossa.memos', on ? '1' : '0');
+  applyMemos();
+}
+function showMemos() {
+  if (memosOn) return;
+  toggleMemos(true);
+  layoutCards(); // the card has to be in place before it takes the focus
+}
+$('#btnMemos').onclick = () => toggleMemos();
+
 function focusCard(cid, sel) {
+  showMemos();
   const t = margin.querySelector(`.card[data-cid="${cid}"] ${sel}`);
   if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
 }
@@ -643,6 +670,7 @@ function nav(dir) {
   if (!list.length) return;
   let i = list.findIndex(([cid]) => cid === cur.activeCid);
   i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+  showMemos();
   selectInEditor(list[i][0]);
 }
 
@@ -941,6 +969,7 @@ document.addEventListener('keydown', e => {
   }
   else if ((e.altKey || e.shiftKey) && e.code === 'KeyM') { e.preventDefault(); addComment(); }
   else if (!e.altKey && !e.shiftKey && (e.code === 'Backslash' || e.key === '\\')) { e.preventDefault(); toggleOutline(); }
+  else if (!e.altKey && e.shiftKey && (e.code === 'Backslash' || e.key === '|')) { e.preventDefault(); toggleMemos(); }
   else if (!e.altKey && (k === '=' || k === '+')) { e.preventDefault(); zoom(1); }
   else if (!e.altKey && k === '-') { e.preventDefault(); zoom(-1); }
 });
@@ -1516,6 +1545,7 @@ sys.onCloseRequested({
   },
 });
 applyOutline();
+applyMemos();
 switchTo(newTab());
 // Restores one window's tabs: every file is read, but only the tab on screen gets an editor.
 async function restoreTabs(session, first) {
@@ -1572,7 +1602,7 @@ async function restoreTabs(session, first) {
 window.__glossa = {
   get editor() { return cur.editor; }, threads, openPath, save, addComment, currentMarkdown, removeThread,
   get dirty() { return cur.dirty; }, setSourceMode, get tabs() { return tabs; }, switchTo, closeTab, newTab,
-  get cur() { return cur; }, toggleOutline,
+  get cur() { return cur; }, toggleOutline, toggleMemos,
   compareWith, endCompare, acceptChanges, rejectChanges, memoOnChange, currentChanges, saveNextVersion, nextVersionPath,
   drag: onDrag, openWindow, closeAllWindows, recordKey,
   exportTab, importTab, sendTab, moveTabTo, get label() { return myLabel; },
