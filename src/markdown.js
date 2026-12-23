@@ -59,3 +59,13 @@ export function stripComments(md) {
       return between ? (a || b) : '';
     });
 }
+
+// Splits off the YAML front matter at the top of a file ("---", "key: value" lines, "---"):
+// [front matter with the blank lines after it, the rest]. It is not part of the text, and read
+// as Markdown it turns into a rule and one big heading, so the editor never gets to see it.
+// A document that merely starts with a horizontal rule has a blank line after the "---".
+export function splitFrontMatter(md) {
+  const m = /^---[ \t]*\n((?:#.*\n)*["']?[^\s"'#:-][^:\n]*:(?:[ \t].*)?\n(?:.*\n)*?)(?:---|\.\.\.)[ \t]*(?:\n(?:[ \t]*\n)*|$)/.exec(md);
+  return m ? [m[0], md.slice(m[0].length)] : ['', md];
+}
+export const joinFrontMatter = (front, body) => front + (front && body && !front.endsWith('\n') ? '\n\n' : '') + body;

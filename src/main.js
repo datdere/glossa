@@ -5,7 +5,7 @@ import { TableKit } from '@tiptap/extension-table';
 import Placeholder from '@tiptap/extension-placeholder';
 import { Markdown } from 'tiptap-markdown';
 import { Comment, CommentPin, KeepAnchors, threads, newCid, collectAnchors, anchorPos } from './comments.js';
-import { docToMarkdown, stripComments } from './markdown.js';
+import { docToMarkdown, joinFrontMatter, splitFrontMatter, stripComments } from './markdown.js';
 import * as sys from './platform.js';
 import { icons } from './icons.js';
 import { computeChanges } from './diff.js';
@@ -24,7 +24,8 @@ const editorHost = $('#editor'), tabsEl = $('#tabs'), bubble = $('#bubble');
 
 // ---------- app-wide state ----------
 // Each open file is a tab: {id, editor, el, filePath, fileName, lastMtime, dirty, eol, bom,
-// trailingNL, activeCid, externalPending, scrollTop}. `cur` is the tab on screen.
+// trailingNL, front, activeCid, externalPending, scrollTop}. `cur` is the tab on screen.
+// `front` is the file's front matter: kept as written, not shown in the editor.
 const tabs = [];
 let cur = null, tabSeq = 0;
 let sourceMode = false, cardsKey = '', saving = false;
@@ -55,6 +56,8 @@ function forgetThreads(tab) {
   if (tab.editor) for (const cid of collectAnchors(tab.editor.state.doc).keys()) threads.delete(cid);
 }
 function buildEditor(tab, markdown) {
+  const [front, body] = splitFrontMatter(markdown);
+  tab.front = front;
   if (tab.editor) { forgetThreads(tab); tab.editor.destroy(); }
   tab.el.innerHTML = '';
   tab.activeCid = null;
@@ -70,7 +73,7 @@ function buildEditor(tab, markdown) {
       Markdown.configure({ html: true, tightLists: true, bulletListMarker: '-', linkify: false, breaks: false, transformPastedText: true }),
       Comment, CommentPin, KeepAnchors, Redline,
     ],
-    content: markdown,
+    content: body,
     onUpdate: () => { setDirty(tab, true); if (tab === cur) refresh(); if (tab.compare) scheduleCompare(tab); },
     onSelectionUpdate: () => { if (tab === cur) { syncActiveFromSelection(); updateFormatBar(); updateBubble(); } },
     onFocus: () => { if (tab === cur) { updateWelcome(); scheduleLayout(); updateBubble(); } },
@@ -85,11 +88,14 @@ function buildEditor(tab, markdown) {
   if (tab.compare) { tab.compare.at = null; scheduleCompare(tab, 0); }
 }
 
+// the whole file as text: front matter and document
+const tabMarkdown = tab => joinFrontMatter(tab.front, docToMarkdown(tab.editor));
+
 // ---------- tabs ----------
 function newTab({ asleep = false } = {}) {
   const tab = {
     id: ++tabSeq, editor: null, el: el('div', 'tab-editor'), filePath: null, fileName: '새 문서.md', lastMtime: 0,
-    dirty: false, eol: '\n', bom: '', trailingNL: true, activeCid: null, externalPending: false, scrollTop: 0,
+    dirty: false, eol: '\n', bom: '', trailingNL: true, front: '', activeCid: null, externalPending: false, scrollTop: 0,
   };
   tab.el.hidden = true;
   editorHost.appendChild(tab.el);
@@ -109,7 +115,7 @@ const memoCount = t => t.editor ? collectAnchors(t.editor.state.doc).size : (t.m
 const countThreads = md => (md.match(/(?:\{>>[\s\S]*?<<\})+/g) || []).length;
 function sleepTab(t) {
   if (!t.editor || t === cur) return;
-  t.md = docToMarkdown(t.editor);
+  t.md = tabMarkdown(t);
   t.memoCount = collectAnchors(t.editor.state.doc).size;
   if (t.compare) Object.assign(t.compare, { doc: null, at: null, changes: null, schema: null }); // worked out again on waking
   forgetThreads(t);
@@ -244,7 +250,7 @@ scroller.addEventListener('scroll', rememberSession, { passive: true });
 // ---------- file ----------
 function currentMarkdown(tab = cur) {
   if (tab === cur && sourceMode) return source.value;
-  return tab.editor ? docToMarkdown(tab.editor) : tab.md;
+  return tab.editor ? tabMarkdown(tab) : tab.md;
 }
 function toDisk(tab, md) {
   md = md.replace(/\s+$/, '') + (tab.trailingNL ? '\n' : '');
@@ -397,7 +403,7 @@ $('#welcomeOpen').onclick = () => openFile();
 function setSourceMode(on, silent = false) {
   if (on === sourceMode) return;
   if (on) {
-    source.value = docToMarkdown(cur.editor);
+    source.value = tabMarkdown(cur);
     source.dataset.orig = source.value;
   } else if (!silent && source.value !== source.dataset.orig) {
     buildEditor(cur, source.value);
@@ -1031,7 +1037,7 @@ async function loadCompare(tab) {
 function baseDoc(tab) {
   const c = tab.compare;
   if (!c.doc || c.schema !== tab.editor.schema) {
-    c.doc = createDocument(tab.editor.storage.markdown.parser.parse(c.md), tab.editor.schema);
+    c.doc = createDocument(tab.editor.storage.markdown.parser.parse(splitFrontMatter(c.md)[1]), tab.editor.schema);
     c.schema = tab.editor.schema;
   }
   return c.doc;
@@ -1071,7 +1077,9 @@ async function compareWith(path, tab = cur) {
   persistCompare(tab);
   if (tab !== cur) switchTo(tab);
   const n = runCompare().length;
-  toast(n ? `'${tab.compare.baseName}'과(와) 비교합니다 · 바뀐 곳 ${n}곳` : `'${tab.compare.baseName}'과(와) 내용이 같습니다`);
+  // front matter is not on screen, so a difference there can only be told
+  const front = splitFrontMatter(tab.compare.md)[0].trim() === tab.front.trim() ? '' : ' · 맨 앞 문서 정보(front matter)는 다릅니다';
+  toast((n ? `'${tab.compare.baseName}'과(와) 비교합니다 · 바뀐 곳 ${n}곳` : `'${tab.compare.baseName}'과(와) ${front ? '본문이' : '내용이'} 같습니다`) + front);
   return true;
 }
 function endCompare(tab = cur) {
