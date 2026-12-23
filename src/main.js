@@ -5,7 +5,7 @@ import { TableKit } from '@tiptap/extension-table';
 import Placeholder from '@tiptap/extension-placeholder';
 import { Markdown } from 'tiptap-markdown';
 import { Comment, CommentPin, KeepAnchors, threads, newCid, collectAnchors, anchorPos } from './comments.js';
-import { docToMarkdown, joinFrontMatter, splitFrontMatter, stripComments } from './markdown.js';
+import { docToMarkdown, frontMatterBox, joinFrontMatter, splitFrontMatter, stripComments } from './markdown.js';
 import * as sys from './platform.js';
 import { icons } from './icons.js';
 import { computeChanges } from './diff.js';
@@ -25,7 +25,7 @@ const editorHost = $('#editor'), tabsEl = $('#tabs'), bubble = $('#bubble');
 // ---------- app-wide state ----------
 // Each open file is a tab: {id, editor, el, filePath, fileName, lastMtime, dirty, eol, bom,
 // trailingNL, front, activeCid, externalPending, scrollTop}. `cur` is the tab on screen.
-// `front` is the file's front matter: kept as written, not shown in the editor.
+// `front` is the file's front matter: kept as written, shown in a box above the text.
 const tabs = [];
 let cur = null, tabSeq = 0;
 let sourceMode = false, cardsKey = '', saving = false;
@@ -60,6 +60,7 @@ function buildEditor(tab, markdown) {
   tab.front = front;
   if (tab.editor) { forgetThreads(tab); tab.editor.destroy(); }
   tab.el.innerHTML = '';
+  if (front) tab.el.append(frontMatterBox(front));
   tab.activeCid = null;
   tab.editor = new Editor({
     element: tab.el,
@@ -1077,7 +1078,7 @@ async function compareWith(path, tab = cur) {
   persistCompare(tab);
   if (tab !== cur) switchTo(tab);
   const n = runCompare().length;
-  // front matter is not on screen, so a difference there can only be told
+  // front matter is not compared, so a difference there is only told
   const front = splitFrontMatter(tab.compare.md)[0].trim() === tab.front.trim() ? '' : ' · 맨 앞 문서 정보(front matter)는 다릅니다';
   toast((n ? `'${tab.compare.baseName}'과(와) 비교합니다 · 바뀐 곳 ${n}곳` : `'${tab.compare.baseName}'과(와) ${front ? '본문이' : '내용이'} 같습니다`) + front);
   return true;
@@ -1290,7 +1291,7 @@ function openWindow(tab = cur) {
   if (!tab) return null;
   if (tab === cur && sourceMode) setSourceMode(false);
   const v = openSideWindow({
-    editor: () => tab.editor, title: () => tab.fileName, icon, threads, fontSize,
+    editor: () => tab.editor, front: () => tab.front, title: () => tab.fileName, icon, threads, fontSize,
     locked: () => tab === cur && sourceMode,
     save: as => save(as, tab),
     undo: () => tab.editor.commands.undo(), redo: () => tab.editor.commands.redo(),

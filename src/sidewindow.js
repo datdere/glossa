@@ -9,6 +9,7 @@ import { keymap } from '@tiptap/pm/keymap';
 import { baseKeymap, toggleMark } from '@tiptap/pm/commands';
 import { splitListItem, sinkListItem, liftListItem } from '@tiptap/pm/schema-list';
 import { redlineKey } from './redline.js';
+import { frontMatterBox } from './markdown.js';
 
 const FROM = 'glossaSideWindow';
 let seq = 0;
@@ -39,7 +40,7 @@ const SKELETON = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><ti
 
 /**
  * Opens a second window on `host.editor()`'s document. Returns null if no window could be opened.
- * host: { editor(), title(), icon(name), threads, fontSize, locked(), save(as), undo(), redo(),
+ * host: { editor(), front(), title(), icon(name), threads, fontSize, locked(), save(as), undo(), redo(),
  *         scrollTop(), headingsOf(doc), onClosed(api) }
  */
 export function openSideWindow(host) {
@@ -255,6 +256,9 @@ export function openSideWindow(host) {
     if (!view) return;
     view.setProps({ editable: () => !host.locked() });
     $('#banner').hidden = !host.locked();
+    const old = $('.gl-front'), front = host.front();
+    if (old) old.remove();
+    if (front) view.dom.before(frontMatterBox(front, d));
     renderOutline();
   }
 

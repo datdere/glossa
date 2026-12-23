@@ -1,4 +1,4 @@
-// Front matter: not shown, and kept exactly as written through every way a document is saved or moved.
+// Front matter: shown in a box apart from the text, and kept exactly as written through every way a document is saved or moved.
 import { createRequire } from 'module'; const { chromium } = createRequire(import.meta.url)('playwright');
 import fs from 'fs';
 import { createServer } from 'vite';
@@ -34,7 +34,11 @@ const type = s => p.evaluate(t => __glossa.editor.commands.insertContentAt(1, t)
 // 1. not shown in the page or the outline
 await open('/t/skill.md');
 await p.waitForTimeout(300);
-check('front matter is not in the page', (await text()).startsWith('제목') && !await p.$('.ProseMirror hr'), await text());
+check('front matter is not in the text', (await text()).startsWith('제목') && !await p.$('.ProseMirror hr'), await text());
+const box = () => p.$$eval('.tab-editor:not([hidden]) .gl-front', bs => bs.map(b => b.textContent).join('|'));
+check('front matter is in the box as written, without the rules', await box() === front.split('\n').slice(1, -2).join('\n'), await box());
+const size = await p.evaluate(() => { const b = document.querySelector('.gl-front'), h = document.querySelector('.ProseMirror h1'); return { fs: parseFloat(getComputedStyle(b).fontSize), above: b.getBoundingClientRect().bottom <= h.getBoundingClientRect().top, gap: b.getBoundingClientRect().top - document.querySelector('#paper').getBoundingClientRect().top, left: b.getBoundingClientRect().left - h.getBoundingClientRect().left }; });
+check('the box is small print above the text, in line with it', size.fs < 16 && size.above && size.gap > 30 && Math.abs(size.left) < 1, JSON.stringify(size));
 const outline = await p.$$eval('#outlineList .ol-text', ts => ts.map(t => t.textContent));
 check('front matter is not in the outline', outline.join('|') === '제목|0. 범위', outline.join('|'));
 check('opening does not mark the file as changed', !await p.evaluate(() => __glossa.dirty));
@@ -53,7 +57,7 @@ await p.evaluate(() => __glossa.setSourceMode(true));
 check('Markdown view shows front matter', (await p.inputValue('#source')).startsWith(front));
 await p.fill('#source', (await p.inputValue('#source')).replace('name: client-meeting-prep', 'name: renamed'));
 await p.evaluate(() => __glossa.setSourceMode(false));
-check('front matter edited in the Markdown view', (await md()).startsWith('---\nname: renamed\n') && (await text()).startsWith('제목'));
+check('front matter edited in the Markdown view', (await box()).startsWith('name: renamed\n') && (await md()).startsWith('---\nname: renamed\n') && (await text()).startsWith('제목'));
 
 // 4. edge cases
 await open('/t/only.md');
@@ -65,7 +69,7 @@ check('closed with dots, comment and quoted key', await text() === '본문' && a
 await open('/t/rule.md');
 check('a document starting with a rule is not front matter', (await text()).startsWith('참고') && await md() === files['/t/rule.md'].trimEnd(), await md());
 await open('/t/open.md');
-check('no closing line: shown as text', (await text()).includes('닫는 줄이 없음'));
+check('no closing line: shown as text', !await box() && (await text()).includes('닫는 줄이 없음'));
 
 // 5. sleeping tabs and tabs sent to another window
 const slept = await p.evaluate(() => { const t = __glossa.tabs.find(t => t.filePath === '/t/skill.md'); return { asleep: !t.editor, md: __glossa.currentMarkdown(t) }; });
@@ -80,6 +84,20 @@ await open('/t/plain.md');
 const cmp = async path => { await p.evaluate(x => __glossa.compareWith(x), path); return p.evaluate(() => [__glossa.currentChanges().length, document.querySelector('#toast').textContent]); };
 let r = await cmp('/t/old.md');
 check('compare ignores front matter but tells', r[0] === 0 && r[1].includes('front matter'), JSON.stringify(r));
+
+// 7. a second window on the document shows the box too, and follows changes to it
+await open('/t/old.md');
+const [pop] = await Promise.all([p.waitForEvent('popup'), p.evaluate(() => { __glossa.openWindow(); })]);
+pop.on('pageerror', e => errs.push('popup: ' + e.message));
+await pop.waitForSelector('.ProseMirror');
+await pop.waitForTimeout(300);
+const popBox = () => pop.$$eval('.gl-front', bs => bs.map(b => b.textContent).join('|'));
+check('side window shows the box', (await popBox()).includes('예전 설명'), await popBox());
+await p.evaluate(() => __glossa.setSourceMode(true));
+await p.fill('#source', (await p.inputValue('#source')).replace('예전 설명', '고친 설명'));
+await p.evaluate(() => __glossa.setSourceMode(false));
+check('side window follows the box', (await popBox()).includes('고친 설명') && !(await popBox()).includes('|'), await popBox());
+await pop.close();
 
 check('no page errors', errs.length === 0, errs.join(' | '));
 await b.close(); await server.close();
